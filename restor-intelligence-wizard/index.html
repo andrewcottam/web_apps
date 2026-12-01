@@ -5,17 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Restor Intelligence: restoration planning wizard</title>
 <style>
-  body{margin:0;padding:24px 16px;background:#f7f9f7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#2a2f2b;}
-  h1{max-width:1000px;margin:0 auto 20px;font-size:1.3rem;}
-  figure{max-width:1000px;margin:0 auto 24px;}
-  img{display:block;width:100%;height:auto;border:1px solid #d7ddd7;border-radius:8px;background:#fff;}
+  html,body{margin:0;height:100%;background:#f7f9f7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#2a2f2b;}
+  .slide{display:none;height:100%;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;}
+  .slide.active{display:flex;}
+  .slide img{max-width:100%;max-height:100%;object-fit:contain;border:1px solid #d7ddd7;border-radius:8px;background:#fff;}
+  .final{flex-direction:column;text-align:center;max-width:760px;margin:0 auto;}
+  .final h2{font-size:2rem;margin:0 0 20px;color:#2f6f4f;}
+  .final p{font-size:1.2rem;line-height:1.5;margin:0 0 14px;}
+  .nav{position:fixed;top:50%;transform:translateY(-50%);width:40px;height:64px;border:0;background:rgba(0,0,0,.08);color:#2a2f2b;font-size:1.6rem;cursor:pointer;border-radius:6px;}
+  .nav:hover{background:rgba(0,0,0,.18);}
+  .nav.prev{left:8px;} .nav.next{right:8px;}
+  .nav[disabled]{visibility:hidden;}
 </style>
 </head>
 <body>
-<h1>Restor Intelligence: restoration planning wizard</h1>
-<figure><img src="images/step1.png" alt="Step 1"></figure>
-<figure><img src="images/step2.png" alt="Step 2"></figure>
-<figure><img src="images/step3.png" alt="Step 3"></figure>
-<figure><img src="images/step4.png" alt="Step 4"></figure>
+<div class="slide active"><img src="images/step1.png" alt="Step 1"></div>
+<div class="slide"><img src="images/step2.png" alt="Step 2"></div>
+<div class="slide"><img src="images/step3.png" alt="Step 3"></div>
+<div class="slide"><img src="images/step4.png" alt="Step 4"></div>
+<div class="slide final">
+  <h2>Feedback loop and monitoring</h2>
+  <p>We will work with a partner, Improvin, who handle field data capture.</p>
+  <p>They collect on-the-ground data from farms, including yield measurements, which feeds back into the plan and lets us monitor results over time.</p>
+</div>
+<button class="nav prev" aria-label="Previous">&#8249;</button>
+<button class="nav next" aria-label="Next">&#8250;</button>
+<script>
+  const slides = document.querySelectorAll('.slide');
+  const prev = document.querySelector('.prev'), next = document.querySelector('.next');
+  let i = 0;
+  function show(n){
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => s.classList.toggle('active', k === i));
+    prev.disabled = i === 0;
+    next.disabled = i === slides.length - 1;
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') show(i + 1);
+    else if (e.key === 'ArrowLeft') show(i - 1);
+  });
+  prev.onclick = () => show(i - 1);
+  next.onclick = () => show(i + 1);
+  show(0);
+</script>
 </body>
 </html>
