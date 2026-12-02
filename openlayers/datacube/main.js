@@ -3,7 +3,7 @@ import { useGeographic, transform } from 'ol/proj';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
-import ImageStatic from 'ol/source/ImageStatic';
+import ImageCanvas from 'ol/source/ImageCanvas';
 import Draw from 'ol/interaction/Draw';
 import { Fill, Stroke, Style } from 'ol/style';
 import { apply } from 'ol-mapbox-style';
@@ -97,7 +97,29 @@ const drawLayer = new VectorLayer({
 // NDVI raster overlay for whichever date is clicked in the chart — no source yet,
 // swapped in by renderNdviRaster(). zIndex kept below drawLayer's so the drawn
 // polygon's outline stays visible on top of the raster.
-const ndviRasterLayer = new ImageLayer({ opacity: 0.85, zIndex: OVERLAY_Z_INDEX });
+// The source is created once and never swapped: a new date just redraws an offscreen
+// canvas (see renderRasterLayer) and calls source.changed(), so no PNG encode/decode
+// happens per slice — that was the bottleneck on large sites.
+let currentRaster = null; // { canvas, extent: [minX, minY, maxX, maxY] in EPSG:3857 }
+const ndviRasterSource = new ImageCanvas({
+    projection: 'EPSG:3857',
+    ratio: 1,
+    canvasFunction: (extent, resolution, pixelRatio, size) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size[0];
+        canvas.height = size[1];
+        if (!currentRaster) return canvas;
+        const [minX, minY, maxX, maxY] = currentRaster.extent;
+        const sx = size[0] / (extent[2] - extent[0]);
+        const sy = size[1] / (extent[3] - extent[1]);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(currentRaster.canvas,
+            (minX - extent[0]) * sx, (extent[3] - maxY) * sy,
+            (maxX - minX) * sx, (maxY - minY) * sy);
+        return canvas;
+    },
+});
+const ndviRasterLayer = new ImageLayer({ source: ndviRasterSource, opacity: 0.85, zIndex: OVERLAY_Z_INDEX });
 
 const map = new Map({
     target: 'map',
@@ -547,7 +569,8 @@ function hideNdviLegend() {
     document.getElementById('ndvi-legend').classList.remove('visible');
     document.getElementById('ndvi-legend-date').textContent = '';
     document.getElementById('ndvi-layer-loading').classList.remove('visible');
-    ndviRasterLayer.setSource(null);
+    currentRaster = null;
+    ndviRasterSource.changed();
 }
 
 // Shared by renderNdviRaster/renderRgbRaster: rasterizes a (y,x) grid into a
@@ -580,86 +603,111 @@ function hideNdviLegend() {
 // back 0 opaque pixels from ReprojImage's own internal canvas). Feeding
 // ImageStatic coordinates that are already in the frame's exact projection
 // sidesteps that path entirely and uses the simple, direct draw instead.
-function renderRasterLayer(x, y, crs, getPixelColor) {
+// Per-cube geometry, computed once and reused for every slice: the north-first /
+// west-first index orders, the EPSG:3857 extent, and the offscreen canvas +
+// pixel buffer that each slice is painted into.
+const rasterGeometryCache = new WeakMap(); // keyed by the cube's `y` array object
+
+function getRasterGeometry(x, y, crs) {
+    let g = rasterGeometryCache.get(y);
+    if (g) return g;
     const nx = x.data.length, ny = y.data.length;
-    const yOrder = [...y.data.keys()].sort((a, b) => y.data[b] - y.data[a]); // descending (north first)
-    const xOrder = [...x.data.keys()].sort((a, b) => x.data[a] - x.data[b]); // ascending (west first)
+    const yOrder = Int32Array.from([...y.data.keys()].sort((a, b) => y.data[b] - y.data[a])); // north first
+    const xOrder = Int32Array.from([...x.data.keys()].sort((a, b) => x.data[a] - x.data[b])); // west first
+
+    // x/y are pixel-center coordinates — expand by a half pixel on every side.
+    const dx = nx > 1 ? Math.abs(x.data[1] - x.data[0]) : 0;
+    const dy = ny > 1 ? Math.abs(y.data[1] - y.data[0]) : 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < nx; i++) { const v = x.data[i]; if (v < minX) minX = v; if (v > maxX) maxX = v; }
+    for (let j = 0; j < ny; j++) { const v = y.data[j]; if (v < minY) minY = v; if (v > maxY) maxY = v; }
+    const [xMin3857, yMin3857] = transform([minX - dx / 2, minY - dy / 2], crs, 'EPSG:3857');
+    const [xMax3857, yMax3857] = transform([maxX + dx / 2, maxY + dy / 2], crs, 'EPSG:3857');
 
     const canvas = document.createElement('canvas');
     canvas.width = nx;
     canvas.height = ny;
     const ctx = canvas.getContext('2d');
     const imageData = ctx.createImageData(nx, ny);
-    for (let row = 0; row < ny; row++) {
-        const j = yOrder[row];
-        for (let col = 0; col < nx; col++) {
-            const i = xOrder[col];
-            const px = (row * nx + col) * 4;
-            const color = getPixelColor(j, i);
-            if (!color) {
-                imageData.data[px + 3] = 0; // transparent — cloud-masked/no data
-            } else {
-                imageData.data[px] = color[0];
-                imageData.data[px + 1] = color[1];
-                imageData.data[px + 2] = color[2];
-                imageData.data[px + 3] = 255;
-            }
-        }
+    g = {
+        nx, ny, yOrder, xOrder, canvas, ctx, imageData,
+        pixels: new Uint32Array(imageData.data.buffer), // one write per pixel (little-endian ABGR)
+        extent: [xMin3857, yMin3857, xMax3857, yMax3857],
+    };
+    rasterGeometryCache.set(y, g);
+    return g;
+}
+
+// Palette lookup table: 1024 pre-packed ABGR colours across NDVI_DOMAIN, so painting a
+// pixel is one table read instead of a function call plus an array allocation.
+const NDVI_LUT_SIZE = 1024;
+const NDVI_LUT = (() => {
+    const lut = new Uint32Array(NDVI_LUT_SIZE);
+    for (let k = 0; k < NDVI_LUT_SIZE; k++) {
+        const v = NDVI_DOMAIN[0] + (k / (NDVI_LUT_SIZE - 1)) * (NDVI_DOMAIN[1] - NDVI_DOMAIN[0]);
+        const [r, g, b] = ndviToColor(v);
+        lut[k] = (255 << 24) | (b << 16) | (g << 8) | r;
     }
-    ctx.putImageData(imageData, 0, 0);
+    return lut;
+})();
 
-    // x/y are pixel-center coordinates — expand by a half pixel on every side so
-    // the image extent covers the full grid, not just the centers.
-    const dx = nx > 1 ? Math.abs(x.data[1] - x.data[0]) : 0;
-    const dy = ny > 1 ? Math.abs(y.data[1] - y.data[0]) : 0;
-    const minX = Math.min(...x.data) - dx / 2;
-    const maxX = Math.max(...x.data) + dx / 2;
-    const minY = Math.min(...y.data) - dy / 2;
-    const maxY = Math.max(...y.data) + dy / 2;
-
-    const [xMin3857, yMin3857] = transform([minX, minY], crs, 'EPSG:3857');
-    const [xMax3857, yMax3857] = transform([maxX, maxY], crs, 'EPSG:3857');
-
-    ndviRasterLayer.setSource(new ImageStatic({
-        url: canvas.toDataURL(),
-        imageExtent: [xMin3857, yMin3857, xMax3857, yMax3857],
-        projection: 'EPSG:3857',
-    }));
+// Paints geometry `g` using `fill(pixels, g)`, then publishes it as the overlay.
+// The image extent is reprojected into EPSG:3857 up front (corner-only is visually
+// exact for a site this small) and the source is declared as EPSG:3857, so OL never
+// takes its reprojection path — see the long-standing note in the git history about
+// ReprojImage rendering blank here.
+function renderRasterLayer(x, y, crs, fill) {
+    const g = getRasterGeometry(x, y, crs);
+    fill(g.pixels, g);
+    g.ctx.putImageData(g.imageData, 0, 0);
+    currentRaster = { canvas: g.canvas, extent: g.extent };
+    ndviRasterSource.changed();
     showNdviLegend();
 }
 
 // Rasterizes the ndvi grid at `tIndex` (the full site grid, not just the drawn
-// polygon — a click is "show me this date's data", not a re-aggregation),
-// colored with ndviToColor.
+// polygon), colored with the NDVI palette. NaN (cloud-masked) pixels are transparent.
 function renderNdviRaster(ndviData, tIndex) {
     const { ndvi, x, y, crs } = ndviData;
     const [, ny, nx] = ndvi.shape;
     const data = ndvi.data;
     const base = tIndex * ny * nx;
-    renderRasterLayer(x, y, crs, (j, i) => {
-        const v = data[base + j * nx + i];
-        return isNaN(v) ? null : ndviToColor(v);
+    const lo = NDVI_DOMAIN[0], scale = (NDVI_LUT_SIZE - 1) / (NDVI_DOMAIN[1] - NDVI_DOMAIN[0]);
+    renderRasterLayer(x, y, crs, (pixels, g) => {
+        const { yOrder, xOrder } = g;
+        let o = 0;
+        for (let row = 0; row < ny; row++) {
+            const rowBase = base + yOrder[row] * nx;
+            for (let col = 0; col < nx; col++) {
+                const v = data[rowBase + xOrder[col]];
+                if (v !== v) { pixels[o++] = 0; continue; }
+                let k = ((v - lo) * scale) | 0;
+                pixels[o++] = NDVI_LUT[k < 0 ? 0 : k > NDVI_LUT_SIZE - 1 ? NDVI_LUT_SIZE - 1 : k];
+            }
+        }
     });
 }
 
-// Rasterizes the rgb grid (shape [time, band, y, x], band order red/green/blue —
-// see readme) at `tIndex` — true-color, no colormap needed, just the raw
-// 0-255 bytes. There's no explicit zarr fill_value for this uint8 array, so
-// pure black (0,0,0) is treated as the cloud-masked/no-data marker — the same
-// convention the generating pipeline uses for the NDVI array's NaN fill,
-// carried over here since uint8 has no NaN of its own.
+// Rasterizes the rgb grid (shape [time, band, y, x], band order red/green/blue) at
+// `tIndex` — true-color. There's no explicit zarr fill_value for this uint8 array,
+// so pure black (0,0,0) is treated as the cloud-masked/no-data marker.
 function renderRgbRaster(rgbData, tIndex) {
     const { rgb, x, y, crs } = rgbData;
     const [, nb, ny, nx] = rgb.shape;
     const data = rgb.data;
     const bandStride = ny * nx;
     const base = tIndex * nb * bandStride;
-    renderRasterLayer(x, y, crs, (j, i) => {
-        const pixelIdx = j * nx + i;
-        const r = data[base + pixelIdx];
-        const g = data[base + bandStride + pixelIdx];
-        const b = data[base + 2 * bandStride + pixelIdx];
-        return (r === 0 && g === 0 && b === 0) ? null : [r, g, b];
+    renderRasterLayer(x, y, crs, (pixels, g) => {
+        const { yOrder, xOrder } = g;
+        let o = 0;
+        for (let row = 0; row < ny; row++) {
+            const rowBase = base + yOrder[row] * nx;
+            for (let col = 0; col < nx; col++) {
+                const p = rowBase + xOrder[col];
+                const r = data[p], gr = data[p + bandStride], b = data[p + 2 * bandStride];
+                pixels[o++] = (r === 0 && gr === 0 && b === 0) ? 0 : ((255 << 24) | (b << 16) | (gr << 8) | r);
+            }
+        }
     });
 }
 
@@ -1410,8 +1458,20 @@ async function selectObservation(index) {
 
     applySelectionHighlight();
 
-    await renderSelectedRaster(observations[clamped], ndviData);
+    // Latest-wins: holding an arrow key fires faster than frames can paint, so only
+    // render the most recent selection once per animation frame.
+    pendingRasterRender = { observation: observations[clamped], ndviData };
+    if (!rasterRenderFrame) {
+        rasterRenderFrame = requestAnimationFrame(() => {
+            rasterRenderFrame = 0;
+            const { observation, ndviData: data } = pendingRasterRender;
+            pendingRasterRender = null;
+            renderSelectedRaster(observation, data);
+        });
+    }
 }
+let pendingRasterRender = null;
+let rasterRenderFrame = 0;
 
 // Renders whichever raster layer chartConfig.layerMode currently selects, for
 // `observation`, and updates the legend's date label to match whatever was
