@@ -37,8 +37,23 @@ const provider = new GoogleAuthProvider();
 // Fixed zarr stores this app samples — two independently-generated per-site
 // datacubes: a derived NDVI timeseries, and a true-color RGB composite (see
 // loadRgbData). Switchable in the UI via the legend's NDVI/Visible toggle.
-const ZARR_STORE_URL = 'https://storage.googleapis.com/restor-datacube/sentinel2_ndvi/site-123_timeseries.zarr';
-const RGB_STORE_URL = 'https://storage.googleapis.com/restor-datacube/sentinel2_rgb/site-123_timeseries.zarr';
+const BUCKET_URL = 'https://storage.googleapis.com/restor-datacube';
+
+// Selectable sample areas. `slug` names the per-site stores under
+// sentinel2_ndvi/ and sentinel2_rgb/. `extent` is [minLon, minLat, maxLon, maxLat]
+// to zoom to on selection; null means use the default view (DEFAULT_LON/LAT/ZOOM).
+const SITES = {
+    'salcombe': { label: 'Salcombe', slug: 'salcombe', extent: null },
+    'star-of-the-west': {
+        label: 'Star of the West',
+        slug: 'star-of-the-west',
+        extent: [-83.72781279677886, 43.29762812849104, -83.56556464151794, 43.37688517880135],
+    },
+};
+let currentSiteKey = 'salcombe';
+
+function ndviStoreUrl() { return `${BUCKET_URL}/sentinel2_ndvi/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
+function rgbStoreUrl() { return `${BUCKET_URL}/sentinel2_rgb/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
 
 const DEFAULT_LAT = 50.256360;
 const DEFAULT_LON = -3.794742;
@@ -296,10 +311,14 @@ function chunkCount(node) {
 // the full spatial grid for the "show this date across the whole view" raster
 // feature and for scrubbing quickly through dates — not just the AOI.
 let ndviDataPromise = null;
+const ndviPromisesBySite = {};
 
 function loadNdviData() {
+    ndviDataPromise = ndviPromisesBySite[currentSiteKey];
     if (!ndviDataPromise) {
-        ndviDataPromise = (async () => {
+        const siteKey = currentSiteKey;
+        const ZARR_STORE_URL = ndviStoreUrl();
+        ndviDataPromise = ndviPromisesBySite[siteKey] = (async () => {
             let total = 0, loaded = 0;
             const onEachRequest = () => {
                 loaded++;
@@ -345,10 +364,13 @@ function loadNdviData() {
 // cloud-masking run — so selecting an NDVI observation looks up the *nearest*
 // RGB date rather than assuming a matching index (see findNearestDateIndex).
 let rgbDataPromise = null;
+const rgbPromisesBySite = {};
 
 function loadRgbData() {
+    rgbDataPromise = rgbPromisesBySite[currentSiteKey];
     if (!rgbDataPromise) {
-        rgbDataPromise = (async () => {
+        const RGB_STORE_URL = rgbStoreUrl();
+        rgbDataPromise = rgbPromisesBySite[currentSiteKey] = (async () => {
             let total = 0, loaded = 0;
             const onEachRequest = () => {
                 loaded++;
@@ -1528,6 +1550,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     document.getElementById('clear-button').addEventListener('click', clearDrawing);
+
+    const siteSelect = document.getElementById('site-select');
+    for (const [key, site] of Object.entries(SITES)) {
+        siteSelect.add(new Option(site.label, key));
+    }
+    siteSelect.value = currentSiteKey;
+    siteSelect.addEventListener('change', () => {
+        currentSiteKey = siteSelect.value;
+        clearDrawing();
+        const site = SITES[currentSiteKey];
+        const view = map.getView();
+        if (site.extent) {
+            view.fit(site.extent, { duration: 800, padding: [60, 60, 60, 60] });
+        } else {
+            view.animate({ center: [DEFAULT_LON, DEFAULT_LAT], zoom: DEFAULT_ZOOM, duration: 800 });
+        }
+    });
     document.getElementById('ndvi-panel-close').addEventListener('click', () => {
         hideNdviPanel();
         hideNdviLegend();

@@ -94,6 +94,17 @@
       cursor: pointer;
     }
 
+    #site-select {
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      padding: 7px 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #444;
+      background: white;
+      cursor: pointer;
+    }
+
     #draw-toolbar button:hover {
       background: #f2f2f2;
     }
@@ -567,6 +578,7 @@
   </div>
 
   <div id="draw-toolbar">
+    <select id="site-select" title="Sample area" aria-label="Sample area"></select>
     <button id="draw-button" type="button" title="Draw a polygon to sample NDVI">
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
