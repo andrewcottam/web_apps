@@ -562,11 +562,9 @@ function ndviToColor(value) {
 }
 
 function showNdviLegend() {
-    document.getElementById('ndvi-legend').classList.add('visible');
 }
 
 function hideNdviLegend() {
-    document.getElementById('ndvi-legend').classList.remove('visible');
     document.getElementById('ndvi-legend-date').textContent = '';
     document.getElementById('ndvi-layer-loading').classList.remove('visible');
     currentRaster = null;
@@ -799,7 +797,18 @@ let chartConfig = {
     layerMode: 'ndvi', // 'ndvi' = NDVI colormap raster (default); 'rgb' = true-color composite, see loadRgbData
     interpolateLowCoverage: false, // see buildYearPlotPoints
     wrapYears: false, // see buildWrapExtensionSegment — extends each year's line to Jan 1/Dec 31
+    viewMode: 'stacked', // 'stacked' = one line per year over Jan-Dec (default); 'timeline' = one continuous line across all years
 };
+
+function isTimeline() {
+    return chartConfig.viewMode === 'timeline';
+}
+
+// 'cumulative' resets every Jan 1, so it has no meaning on a continuous
+// timeline — that view always plots absolute values.
+function effectiveValueMode() {
+    return isTimeline() ? 'absolute' : chartConfig.valueMode;
+}
 
 // A point's polygon coverage (the fraction of the drawn polygon's pixels that
 // actually had data — see computeObservations) below which it's considered
@@ -838,7 +847,7 @@ function buildYearPlotPoints(points) {
         if (isLowCoverage(p.d)) {
             const prev = points[k - 1], next = points[k + 1];
             if (prev && next) {
-                const prevDay = dayOfYear(prev.d.date), nextDay = dayOfYear(next.d.date), day = dayOfYear(p.d.date);
+                const prevDay = prev.d.date.getTime(), nextDay = next.d.date.getTime(), day = p.d.date.getTime();
                 const t = (day - prevDay) / (nextDay - prevDay);
                 value = prev.d.ndvi + t * (next.d.ndvi - prev.d.ndvi);
                 isInterpolated = true;
@@ -871,7 +880,7 @@ function buildYearPlotPoints(points) {
 // just remove its own point but also correctly lowers every later point's
 // cumulative total.
 function plotValuesFromEffective(plotted) {
-    if (chartConfig.valueMode !== 'cumulative') {
+    if (effectiveValueMode() !== 'cumulative') {
         return plotted.map((p) => p.value);
     }
     let running = 0;
@@ -900,7 +909,7 @@ function computeYDomain(observations, years) {
         return { yMin: chartConfig.yAxisMin, yMax: chartConfig.yAxisMax };
     }
     let values;
-    if (chartConfig.valueMode === 'cumulative') {
+    if (effectiveValueMode() === 'cumulative') {
         values = years.flatMap((year) => {
             const points = observations
                 .map((d, i) => ({ d, i }))
@@ -917,7 +926,7 @@ function computeYDomain(observations, years) {
     if (yMax - yMin < 0.05) yMax = yMin + 0.05; // avoid a degenerate/zero-height axis
     const yPad = (yMax - yMin) * 0.1;
     yMax += yPad;
-    if (chartConfig.valueMode !== 'cumulative') yMax = Math.min(1, yMax);
+    if (effectiveValueMode() !== 'cumulative') yMax = Math.min(1, yMax);
     if (yMin < 0) yMin -= yPad; // only pad below 0 when the data actually goes negative
     return { yMin, yMax };
 }
@@ -1081,6 +1090,7 @@ function buildWrapExtension(edge, neighborEdge, boundaryDate, virtualDay, yMin, 
 // series-group's innerHTML) whenever a month or display-config toggle changes.
 function buildSeriesMarkup(observations, years) {
     const { yMin, yMax } = computeYDomain(observations, years);
+    if (isTimeline()) return buildTimelineSeriesMarkup(observations, years, yMin, yMax);
     let series = '';
     years.forEach((year, yearIndex) => {
         const flatColor = yearColor(yearIndex);
@@ -1163,6 +1173,67 @@ function buildSeriesMarkup(observations, years) {
     return series;
 }
 
+
+// --- Continuous timeline view -------------------------------------------------
+// x-axis spans Jan 1 of the first year to Dec 31 of the last, so year gridlines
+// line up with the data. Month/year visibility toggles don't apply here.
+
+function timelineRange(years) {
+    return { start: Date.UTC(years[0], 0, 1), end: Date.UTC(years[years.length - 1] + 1, 0, 1) };
+}
+
+function timelineXToPx(date, years) {
+    const { start, end } = timelineRange(years);
+    return CHART_MARGIN.left + CHART_PLOT_WIDTH * ((date.getTime() - start) / (end - start));
+}
+
+// Year gridlines (at each Jan 1) and year labels centered in each year's span.
+function buildTimelineAxisMarkup(years) {
+    const labelY = CHART_HEIGHT - CHART_MARGIN.bottom + 14;
+    const step = Math.ceil(years.length / 10); // thin labels out for long records
+    let markup = '';
+    years.forEach((year, i) => {
+        const x0 = timelineXToPx(new Date(Date.UTC(year, 0, 1)), years);
+        const x1 = timelineXToPx(new Date(Date.UTC(year + 1, 0, 1)), years);
+        markup += `<line class="ndvi-gridline" x1="${x0.toFixed(1)}" x2="${x0.toFixed(1)}" y1="${CHART_MARGIN.top}" y2="${CHART_HEIGHT - CHART_MARGIN.bottom}"/>`;
+        if (i % step === 0) {
+            markup += `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${labelY}" text-anchor="middle">${year}</text>`;
+        }
+    });
+    return markup;
+}
+
+// One continuous smoothed line across every observation, drawn per-segment so
+// each can take its own color (by year, or by NDVI) and dash. Markers are
+// small, since hundreds of them share the same width.
+function buildTimelineSeriesMarkup(observations, years, yMin, yMax) {
+    const points = observations.map((d, i) => ({ d, i })).sort((a, b) => a.d.date - b.d.date);
+    const plotted = buildYearPlotPoints(points);
+    const pxPoints = plotted.map((p) => ({ x: timelineXToPx(p.d.date, years), y: chartYToPx(p.value, yMin, yMax) }));
+    const curveSegments = monotoneCubicSegments(pxPoints);
+    const colorFor = (d) => chartConfig.colorMode === 'ndvi'
+        ? ndviToRgbString(d.ndvi)
+        : yearColor(years.indexOf(d.date.getUTCFullYear()));
+    let series = '';
+    for (let k = 0; k < plotted.length - 1; k++) {
+        const a = plotted[k].d, b = plotted[k + 1].d;
+        const segColor = chartConfig.colorMode === 'ndvi' ? ndviToRgbString((a.ndvi + b.ndvi) / 2) : colorFor(a);
+        const dashAttr = plotted[k].dottedAfter ? ' stroke-dasharray="3,3"' : '';
+        series += `<path class="ndvi-series-line" d="${segmentToPathD(curveSegments[k])}" fill="none" stroke="${segColor}" stroke-width="1.5"${dashAttr}/>`;
+    }
+    plotted.forEach(({ d, i, isInterpolated }, k) => {
+        const { x, y } = pxPoints[k];
+        const posAttrs = `data-cx="${x.toFixed(1)}" data-cy="${y.toFixed(1)}" data-month="${d.date.getUTCMonth()}" data-year="${d.date.getUTCFullYear()}"`;
+        const color = colorFor(d);
+        series += `<circle class="ndvi-marker-hit" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="transparent"/>`;
+        const markerAttrs = isInterpolated
+            ? `fill="white" stroke="${color}" stroke-width="1"`
+            : `fill="${color}" stroke="white" stroke-width="0.5"`;
+        series += `<circle class="ndvi-marker${isInterpolated ? ' ndvi-marker-interpolated' : ''}" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.7" ${markerAttrs}/>`;
+    });
+    return series;
+}
+
 // Repositions the selection ring onto whatever the current selection's marker's
 // (possibly just-recomputed) position is — needed after any redraw that can move
 // points, i.e. whenever the y-axis domain changes, not just after a month toggle
@@ -1194,6 +1265,25 @@ function redrawChartVisuals() {
     repositionSelectionRing();
 }
 
+// Switches between the stacked-by-year and continuous-timeline charts,
+// keeping the selected observation (and its raster on the map) intact.
+function applyViewMode() {
+    const disabled = isTimeline();
+    document.querySelectorAll('input[name="ndvi-value-mode"], #ndvi-settings-wrap-years').forEach((el) => { el.disabled = disabled; });
+    if (!currentAnalysis) return;
+    drawChart();
+    clearYearHover();
+    const marker = selectedIndex === null ? null : document.querySelector(`#ndvi-chart .ndvi-marker[data-index="${selectedIndex}"]`);
+    const ring = document.getElementById('ndvi-selection-ring');
+    if (marker && ring) {
+        ring.setAttribute('cx', marker.dataset.cx);
+        ring.setAttribute('cy', marker.dataset.cy);
+        ring.setAttribute('data-year', marker.dataset.year);
+        ring.style.display = '';
+    }
+    applyRestingHighlight();
+}
+
 // Renders a multi-year seasonal chart — one colored/shaped line+markers series per
 // calendar year, x-axis = day-of-year (so different years' observations line up by
 // season for direct comparison), y-axis = NDVI — as inline SVG, no charting library
@@ -1212,6 +1302,17 @@ function renderNdviChart(observations, ndviData) {
     const years = [...new Set(observations.map((d) => d.date.getUTCFullYear()))].sort();
     visibleYears = new Set(years);
     visibleMonths = new Set(MONTH_ABBR.map((_, i) => i));
+    drawChart();
+}
+
+// Builds the chart SVG + legend into the panel from currentAnalysis, using the
+// current visibleYears/visibleMonths. Split from renderNdviChart so switching
+// stacked/timeline (see applyViewMode) can redraw without resetting toggles or
+// the selection.
+function drawChart() {
+    const { observations } = currentAnalysis;
+    const years = [...new Set(observations.map((d) => d.date.getUTCFullYear()))].sort();
+    const timeline = isTimeline();
 
     const width = CHART_WIDTH, height = CHART_HEIGHT, margin = CHART_MARGIN;
     const { yMin, yMax } = computeYDomain(observations, years);
@@ -1232,12 +1333,12 @@ function renderNdviChart(observations, ndviData) {
 
     const svg = `
         <svg id="ndvi-chart" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-            ${monthGridlines}
+            ${timeline ? buildTimelineAxisMarkup(years) : monthGridlines}
             <g id="ndvi-yaxis-group">${buildYAxisMarkup(yMin, yMax)}</g>
             <line class="ndvi-axis" x1="${margin.left}" x2="${margin.left}" y1="${margin.top}" y2="${height - margin.bottom}"/>
             <g id="ndvi-series-group">${buildSeriesMarkup(observations, years)}</g>
-            ${monthLabels}
-            <circle id="ndvi-selection-ring" r="4.6" fill="none" stroke="#222" stroke-width="2" style="display:none"/>
+            ${timeline ? '' : monthLabels}
+            <circle id="ndvi-selection-ring" r="${timeline ? 3.6 : 4.6}" fill="none" stroke="#222" stroke-width="2" style="display:none"/>
         </svg>
     `;
 
@@ -1255,7 +1356,7 @@ function renderNdviChart(observations, ndviData) {
             </label>
         `).join('');
 
-    const legend = `
+    const legend = timeline ? '<div class="ndvi-legend-spacer"></div>' : `
         <div class="ndvi-legend-list">
             <label class="ndvi-year-toggle ndvi-year-toggle-all">
                 <input type="checkbox" id="ndvi-year-toggle-all-checkbox" checked>
@@ -1345,6 +1446,7 @@ function reconcileSelectionVisibility() {
 // fully-grayed appearance via CSS regardless of this dimming, so there are
 // three distinguishable states: hovered, visible-but-not-hovered, and hidden.
 function setYearHovered(year) {
+    if (isTimeline()) { clearYearHover(); return; } // one continuous line — no per-year series to highlight
     document.querySelectorAll('#ndvi-chart [data-year]').forEach((el) => {
         if (el.id === 'ndvi-selection-ring') return;
         const isThisYear = Number(el.dataset.year) === year;
@@ -1414,6 +1516,7 @@ let selectedIndex = null;
 // hidden observations rather than landing the selection/raster on one that
 // isn't even visible in the chart.
 function isObservationVisible(obs) {
+    if (isTimeline()) return true;
     return visibleYears.has(obs.date.getUTCFullYear()) && visibleMonths.has(obs.date.getUTCMonth());
 }
 
@@ -1452,7 +1555,7 @@ async function selectObservation(index) {
         ring.setAttribute('cy', marker.dataset.cy);
         ring.setAttribute('data-year', year);
         ring.style.display = '';
-        ring.classList.toggle('year-hidden', !visibleYears.has(Number(year)));
+        ring.classList.toggle('year-hidden', !isTimeline() && !visibleYears.has(Number(year)));
         marker.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
@@ -1641,6 +1744,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ndvi-settings-button').addEventListener('click', () => {
         document.getElementById('ndvi-settings-panel').hidden = !document.getElementById('ndvi-settings-panel').hidden;
     });
+    document.getElementById('ndvi-settings-close').addEventListener('click', () => {
+        document.getElementById('ndvi-settings-panel').hidden = true;
+    });
     document.getElementById('ndvi-settings-fixed-yaxis').addEventListener('change', (event) => {
         chartConfig.fixedYAxis = event.target.checked;
         document.getElementById('ndvi-settings-yaxis-inputs').hidden = !chartConfig.fixedYAxis;
@@ -1677,23 +1783,24 @@ document.addEventListener('DOMContentLoaded', () => {
         redrawChartVisuals();
     });
 
-    // NDVI/Visible raster layer toggle, in the legend widget rather than the
-    // settings popover — unlike the other display options, this is a frequent,
-    // immediate switch (like changing a basemap), not a set-and-forget
-    // preference. The NDVI-only colorbar (title/gradient/labels) only makes
-    // sense in 'ndvi' mode, so it's hidden in 'rgb' mode.
-    document.querySelectorAll('.ndvi-layer-toggle-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const layer = btn.dataset.layer;
+    // Map layer (NDVI / Visible) and chart view (stacked / timeline), both in
+    // the settings popover.
+    document.querySelectorAll('input[name="ndvi-layer-mode"]').forEach((radio) => {
+        radio.addEventListener('change', (event) => {
+            if (!event.target.checked) return;
+            const layer = event.target.value;
             if (layer === chartConfig.layerMode) return;
             chartConfig.layerMode = layer;
-            document.querySelectorAll('.ndvi-layer-toggle-btn').forEach((b) => b.classList.toggle('active', b.dataset.layer === layer));
-            ['ndvi-legend-title', 'ndvi-legend-bar', 'ndvi-legend-labels'].forEach((id) => {
-                document.getElementById(id).style.display = layer === 'ndvi' ? '' : 'none';
-            });
             if (selectedIndex !== null && currentAnalysis) {
                 renderSelectedRaster(currentAnalysis.observations[selectedIndex], currentAnalysis.ndviData);
             }
+        });
+    });
+    document.querySelectorAll('input[name="ndvi-view-mode"]').forEach((radio) => {
+        radio.addEventListener('change', (event) => {
+            if (!event.target.checked) return;
+            chartConfig.viewMode = event.target.value;
+            applyViewMode();
         });
     });
 
@@ -1768,6 +1875,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            if (isTimeline()) return;
             const years = currentYears();
             if (years.length === 0) return;
             event.preventDefault();

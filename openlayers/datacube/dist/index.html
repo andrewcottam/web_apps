@@ -195,8 +195,16 @@
       border: 1px solid #eee;
       border-radius: 8px;
       padding: 8px 10px;
-      margin-bottom: 8px;
       font-size: 11px;
+      /* Floats over the chart, anchored above the corner gear, so opening it
+         never resizes the panel or shifts the chart. */
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 40px;
+      z-index: 5;
+      background: white;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
     }
 
     /* :not([hidden]), not a bare display:grid on #ndvi-settings-panel — an
@@ -209,6 +217,23 @@
       column-gap: 16px;
       row-gap: 10px;
       align-items: start;
+    }
+
+    #ndvi-settings-close {
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      border: none;
+      background: none;
+      font-size: 18px;
+      line-height: 1;
+      color: #888;
+      cursor: pointer;
+      padding: 2px;
+    }
+
+    #ndvi-settings-close:hover {
+      color: #333;
     }
 
     #ndvi-settings-panel .ndvi-settings-group {
@@ -447,58 +472,26 @@
       flex-shrink: 0;
     }
 
-    #ndvi-legend {
-      display: none;
+    /* Settings gear, pinned to the panel's bottom-right corner, level with the
+       chart's x-axis labels. */
+    #ndvi-panel-footer {
       position: absolute;
-      bottom: 20px;
-      right: 10px;
-      z-index: 10;
-      background: white;
-      border-radius: 10px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-      padding: 10px 12px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      width: 170px;
-      box-sizing: border-box;
+      right: 14px;
+      bottom: 8px;
     }
 
-    #ndvi-legend.visible {
-      display: block;
-    }
-
-    #ndvi-layer-toggle {
-      display: flex;
-      background: #f2f2f2;
-      border-radius: 6px;
-      padding: 2px;
-      margin-bottom: 8px;
-    }
-
-    .ndvi-layer-toggle-btn {
-      flex: 1;
-      border: none;
-      background: none;
-      padding: 4px 0;
-      font-size: 11px;
-      font-weight: 600;
-      color: #777;
-      cursor: pointer;
-      border-radius: 4px;
-    }
-
-    .ndvi-layer-toggle-btn.active {
-      background: white;
-      color: #222;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+    .ndvi-legend-spacer {
+      width: 28px;
+      flex-shrink: 0;
     }
 
     #ndvi-layer-loading {
       display: none;
+      margin-right: 8px;
       align-items: center;
       gap: 6px;
       font-size: 11px;
       color: #888;
-      margin-bottom: 6px;
     }
 
     #ndvi-layer-loading.visible {
@@ -528,56 +521,22 @@
       font-size: 13px;
       font-weight: 600;
       color: #222;
-      margin-bottom: 4px;
+      margin-right: 6px;
     }
 
-    #ndvi-legend-title {
-      font-size: 11px;
-      font-weight: 600;
-      color: #444;
-      margin-bottom: 6px;
-    }
-
-    #ndvi-legend-bar {
-      height: 10px;
-      border-radius: 3px;
-      background: linear-gradient(to right, rgb(165, 0, 38), rgb(215, 48, 39), rgb(244, 109, 67), rgb(253, 174, 97), rgb(254, 224, 139), rgb(255, 255, 191), rgb(217, 239, 139), rgb(166, 217, 106), rgb(102, 189, 99), rgb(26, 152, 80), rgb(0, 104, 55));
-    }
-
-    #ndvi-legend-labels {
-      display: flex;
-      justify-content: space-between;
-      font-size: 10px;
-      color: #888;
-      margin-top: 3px;
+    #ndvi-settings-panel .ndvi-settings-row:has(input:disabled) {
+      opacity: 0.4;
+      cursor: not-allowed;
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/datacube/dist/assets/index-Dp0lbK3l.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/datacube/dist/assets/index-jwgrIPDB.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/datacube/dist/assets/index-CmhLOP92.css">
 </head>
 
 <body>
   <div class="map" id="map"></div>
   <div id="build-version"></div>
-  <div id="ndvi-legend">
-    <div id="ndvi-layer-toggle">
-      <button type="button" class="ndvi-layer-toggle-btn active" data-layer="ndvi">NDVI</button>
-      <button type="button" class="ndvi-layer-toggle-btn" data-layer="rgb">Visible</button>
-    </div>
-    <div id="ndvi-layer-loading">
-      <span class="ndvi-spinner"></span>
-      <span id="ndvi-layer-loading-text"></span>
-    </div>
-    <div id="ndvi-legend-date"></div>
-    <div id="ndvi-legend-title">NDVI</div>
-    <div id="ndvi-legend-bar"></div>
-    <div id="ndvi-legend-labels">
-      <span>-0.2</span>
-      <span>1.0</span>
-    </div>
-  </div>
-
   <div id="draw-toolbar">
     <select id="site-select" title="Sample area" aria-label="Sample area"></select>
     <button id="draw-button" type="button" title="Draw a polygon to sample NDVI">
@@ -604,16 +563,41 @@
     <div id="ndvi-panel-header">
       <span id="ndvi-panel-title">NDVI timeseries</span>
       <div id="ndvi-panel-header-buttons">
-        <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
-          <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-          </svg>
-        </button>
+        <div id="ndvi-layer-loading">
+          <span class="ndvi-spinner"></span>
+          <span id="ndvi-layer-loading-text"></span>
+        </div>
+        <div id="ndvi-legend-date"></div>
         <button id="ndvi-panel-close" title="Close" aria-label="Close">&times;</button>
       </div>
     </div>
+    <div id="ndvi-panel-body">
+      <div id="ndvi-status"></div>
+    </div>
     <div id="ndvi-settings-panel" hidden>
+      <button id="ndvi-settings-close" type="button" title="Close settings" aria-label="Close settings">&times;</button>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Chart</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-view-mode" value="stacked" checked>
+          <span>Stacked by year (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-view-mode" value="timeline">
+          <span>Continuous timeline</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Map layer</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="ndvi" checked>
+          <span>NDVI (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="rgb">
+          <span>Visible (true color)</span>
+        </label>
+      </div>
       <div class="ndvi-settings-group">
         <div class="ndvi-settings-label">Values</div>
         <label class="ndvi-settings-row">
@@ -659,8 +643,13 @@
         </div>
       </div>
     </div>
-    <div id="ndvi-panel-body">
-      <div id="ndvi-status"></div>
+    <div id="ndvi-panel-footer">
+      <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
+        <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
     </div>
   </div>
 
