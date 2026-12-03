@@ -5,6 +5,19 @@ and see its NDVI aggregated into a per-year seasonal chart. Reads the zarr store
 GCS, zarr v2, consolidated metadata) directly from the browser with
 [zarrita](https://github.com/manzt/zarrita.js) — no backend involved.
 
+## 📑 Table of Contents
+
+- [Ideal bounding box size](#ideal-bounding-box-size)
+- [Requires: CORS on the bucket](#requires-cors-on-the-bucket)
+- [How the client renders the zarr store](#how-the-client-renders-the-zarr-store)
+- [Running](#running)
+- [Deploying](#deploying)
+- [Live site](#live-site)
+
+## Ideal bounding box size
+
+The ideal size for the bounding box of the data cube is **7760 m x 5170 m**.
+
 ## Requires: CORS on the bucket
 
 The `restor-datacube` bucket currently has no CORS configuration, so a browser

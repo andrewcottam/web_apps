@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>NDVI Timeseries Explorer</title>
+  <link rel="stylesheet" href="node_modules/ol/ol.css">
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+    }
+
+    .map {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background-color: lightblue;
+    }
+
+    #build-version {
+      position: absolute;
+      left: 8px;
+      bottom: 4px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 10px;
+      color: rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    #login-container {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 10;
+    }
+
+    #login-button {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      background: white;
+      box-shadow: 0px 4px 12px rgba(0, 0, 0, 0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    #login-button img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
+    }
+
+    #login-button svg {
+      color: #666;
+    }
+
+    #ndvi-site-info {
+      display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 2px 0 8px; padding: 6px 0 8px;
+      border-bottom: 1px solid #eee; font-size: 12.5px; color: #333;
+    }
+    #ndvi-site-info:empty { display: none; }
+    #ndvi-site-info .info-item { display: flex; align-items: baseline; gap: 6px; }
+    #ndvi-site-info .info-label { color: #777; }
+    #ndvi-site-info .ndvi-chip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15); align-self: center; }
+    #ndvi-site-info .info-year { color: #999; font-size: 11px; }
+
+    #yield-info {
+      position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, 0.35);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #yield-info[hidden] { display: none; }
+    #yield-info .info-card {
+      background: white; border-radius: 14px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+      max-width: 560px; max-height: 85vh; overflow-y: auto; padding: 22px 28px; color: #333;
+      font-size: 14px; line-height: 1.5;
+    }
+    #yield-info h2 { margin: 0 0 4px; font-size: 18px; }
+    #yield-info h3 { margin: 16px 0 4px; font-size: 14px; }
+    #yield-info p { margin: 4px 0; }
+    #yield-info ul, #yield-info ol { margin: 4px 0; padding-left: 20px; }
+    #yield-info .info-warning {
+      background: #fff4e5; border-left: 3px solid #ff9800; padding: 8px 12px; border-radius: 4px; margin: 10px 0;
+    }
+    #yield-info .info-close {
+      float: right; border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: #666;
+    }
+
+    #login-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      background: #d9dbde;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #login-gate[hidden] { display: none; }
+    #login-gate .gate-card {
+      background: white;
+      border-radius: 14px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+      padding: 32px 44px;
+      text-align: center;
+      min-width: 280px;
+    }
+    #login-gate h1 { margin: 0 0 6px; font-size: 24px; font-weight: 650; color: #222; }
+    #login-gate p { margin: 0 0 22px; font-size: 15px; color: #666; }
+    #login-gate button {
+      font: inherit; font-size: 14px; font-weight: 500; color: #333;
+      background: white; border: 1px solid #ccc; border-radius: 8px;
+      padding: 9px 18px; cursor: pointer;
+    }
+    #login-gate button:hover:not(:disabled) { background: #f2f2f2; }
+    #login-gate button:disabled { opacity: 0.5; cursor: default; }
+
+    #grid-selector {
+      position: absolute;
+      top: 10px;
+      left: 52px;
+      z-index: 10;
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+      padding: 8px 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      color: #444;
+    }
+    #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
+    #grid-selector label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+    #grid-selector #grid-note { color: #b3261e; font-size: 12px; margin-top: 4px; }
+
+    #draw-toolbar {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      gap: 8px;
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+      padding: 6px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+
+    #draw-toolbar button {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      background: none;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #444;
+      cursor: pointer;
+    }
+
+    #draw-toolbar button:hover {
+      background: #f2f2f2;
+    }
+
+    #draw-toolbar button.active {
+      background: rgba(107, 155, 94, 0.18);
+      color: #3d6b2c;
+    }
+
+    #draw-toolbar button:disabled {
+      color: #bbb;
+      cursor: not-allowed;
+      background: none;
+    }
+
+    #ndvi-panel {
+      display: none;
+      position: absolute;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 460px;
+      max-width: calc(100vw - 40px);
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+      padding: 14px 18px 10px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      z-index: 10;
+      box-sizing: border-box;
+    }
+
+    #ndvi-panel.visible {
+      display: block;
+    }
+
+    #ndvi-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    #ndvi-panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #222;
+    }
+
+    #ndvi-panel-close {
+      border: none;
+      background: none;
+      font-size: 18px;
+      line-height: 1;
+      color: #888;
+      cursor: pointer;
+      padding: 2px;
+    }
+
+    #ndvi-panel-close:hover {
+      color: #333;
+    }
+
+    #ndvi-panel-header-buttons {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    #ndvi-settings-button {
+      border: none;
+      background: none;
+      color: #888;
+      cursor: pointer;
+      padding: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+    }
+
+    #ndvi-settings-button:hover {
+      color: #333;
+      background: #f2f2f2;
+    }
+
+    #ndvi-settings-panel {
+      background: #fafafa;
+      border: 1px solid #eee;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11px;
+      /* Floats over the chart, anchored above the corner gear, so opening it
+         never resizes the panel or shifts the chart. */
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 40px;
+      z-index: 5;
+      background: white;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+    }
+
+    /* :not([hidden]), not a bare display:grid on #ndvi-settings-panel — an
+       unconditional rule there would outrank the browser's default
+       [hidden] { display: none } (an ID selector beats an attribute selector),
+       making the hidden attribute the settings-button toggle relies on inert. */
+    #ndvi-settings-panel:not([hidden]) {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 16px;
+      row-gap: 10px;
+      align-items: start;
+    }
+
+    #ndvi-settings-close {
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      border: none;
+      background: none;
+      font-size: 18px;
+      line-height: 1;
+      color: #888;
+      cursor: pointer;
+      padding: 2px;
+    }
+
+    #ndvi-settings-close:hover {
+      color: #333;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-group {
+      min-width: 0;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 0;
+      color: #444;
+      cursor: pointer;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-row input[type="checkbox"],
+    #ndvi-settings-panel .ndvi-settings-row input[type="radio"] {
+      cursor: pointer;
+      accent-color: #6b9b5e;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-yaxis-inputs {
+      gap: 8px;
+      padding-left: 18px;
+      margin-top: -2px;
+      cursor: default;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-yaxis-inputs label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: default;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-yaxis-inputs input[type="number"] {
+      width: 34px;
+      font-size: 11px;
+      padding: 2px 3px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 2px 0;
+    }
+
+    #ndvi-panel-body {
+      min-height: 40px;
+      max-height: calc(100vh - 120px);
+      overflow-y: auto;
+    }
+
+    #ndvi-status {
+      font-size: 12px;
+      color: #888;
+      padding: 10px 0;
+    }
+
+    #ndvi-status.error {
+      color: #c0605c;
+    }
+
+    #ndvi-chart {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    #ndvi-chart .ndvi-marker,
+    #ndvi-chart .ndvi-marker-hit {
+      cursor: pointer;
+    }
+
+    #ndvi-chart .ndvi-marker:hover {
+      opacity: 0.75;
+    }
+
+    #ndvi-chart .ndvi-series-line {
+      pointer-events: none;
+    }
+
+    #ndvi-chart .year-hidden {
+      display: none;
+    }
+
+    #ndvi-chart .ndvi-month-label {
+      cursor: pointer;
+      pointer-events: auto;
+    }
+
+    #ndvi-chart .ndvi-month-label.month-off {
+      opacity: 0.35;
+      text-decoration: line-through;
+    }
+
+    #ndvi-chart .ndvi-month-all-toggle {
+      cursor: pointer;
+      pointer-events: auto;
+      font-weight: 700;
+    }
+
+    #ndvi-chart .ndvi-series-dimmed {
+      opacity: 0.25;
+    }
+
+    #ndvi-chart .ndvi-series-line.ndvi-series-hovered {
+      stroke-width: 3;
+    }
+
+    #ndvi-chart .ndvi-marker.ndvi-series-hovered {
+      transform-box: fill-box;
+      transform-origin: center;
+      transform: scale(1.5);
+    }
+
+    #ndvi-selection-ring {
+      pointer-events: none;
+    }
+
+    #ndvi-chart .ndvi-axis {
+      stroke: #ccc;
+      stroke-width: 1;
+    }
+
+    #ndvi-chart .ndvi-gridline {
+      stroke: #eee;
+      stroke-width: 1;
+    }
+
+    #ndvi-chart text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 10px;
+      fill: #888;
+      pointer-events: none;
+    }
+
+    .ndvi-chart-hint {
+      font-size: 11px;
+      color: #999;
+      margin-bottom: 2px;
+    }
+
+    .ndvi-chart-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .ndvi-chart-svg-wrap {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .ndvi-legend-list {
+      display: flex;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      flex-shrink: 0;
+      max-height: 250px;
+      overflow-y: auto;
+      padding-left: 8px;
+      border-left: 1px solid #eee;
+    }
+
+    /* No gap between rows (padding provides the visual spacing instead) so
+       each row's own hoverable/hit area is contiguous with its neighbors —
+       a flex `gap` here would be dead space belonging to no row, and the
+       cursor crossing it mid-move would flicker the hover highlight off and
+       back on as it briefly left every data-year element. */
+    .ndvi-year-toggle {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 1px;
+      font-size: 9px;
+      color: #444;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      line-height: 1.2;
+    }
+
+    /* Visually hidden but still focusable/functional — clicking the label (which
+       wraps it) still toggles it and fires the change event our JS listens for. */
+    .ndvi-year-toggle input[type="checkbox"] {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+
+    /* Since the checkbox itself isn't visible, "off" is shown by dimming the
+       whole label (swatch + text) instead. Stays this dim even while another
+       year is hover-highlighted (below) — toggled-off is a stronger, distinct
+       state from merely "not the one currently hovered", so it needs to read
+       as fainter than that dimming too. */
+    .ndvi-year-toggle:has(input:not(:checked)) {
+      opacity: 0.22;
+    }
+
+    /* Hover highlight (mouse, or up/down arrow keys — see setYearHovered in
+       main.js) replaces a floating tooltip: the hovered year's own row stands
+       out (background tint rather than bold, which would shift the label's
+       width and visibly resize the chart/legend box around it) and every
+       other still-visible row grays down partway, distinct from the
+       stronger dimming already applied to toggled-off rows above. */
+    .ndvi-year-toggle.year-hover-active {
+      opacity: 1;
+      background: rgba(0, 0, 0, 0.08);
+      border-radius: 3px;
+    }
+
+    .ndvi-year-toggle.year-hover-dimmed:has(input:checked) {
+      opacity: 0.55;
+    }
+
+    .ndvi-year-toggle-all {
+      font-weight: 600;
+      color: #666;
+      padding-bottom: 3px;
+      margin-bottom: 2px;
+      border-bottom: 1px solid #f2f2f2;
+    }
+
+    .ndvi-year-swatch {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* Settings gear, pinned to the panel's bottom-right corner, level with the
+       chart's x-axis labels. */
+    #ndvi-panel-footer {
+      position: absolute;
+      right: 14px;
+      bottom: 8px;
+    }
+
+    .ndvi-legend-spacer {
+      width: 28px;
+      flex-shrink: 0;
+    }
+
+    #ndvi-layer-loading {
+      display: none;
+      margin-right: 8px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: #888;
+    }
+
+    #ndvi-layer-loading.visible {
+      display: flex;
+    }
+
+    .ndvi-spinner {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid #ddd;
+      border-top-color: #6b9b5e;
+      animation: ndvi-spin 0.7s linear infinite;
+      flex-shrink: 0;
+      vertical-align: -1px;
+      margin-right: 6px;
+    }
+
+    @keyframes ndvi-spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    #ndvi-legend-date {
+      font-size: 13px;
+      font-weight: 600;
+      color: #222;
+      margin-right: 6px;
+    }
+
+    #ndvi-settings-panel .ndvi-settings-row:has(input:disabled) {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+  </style>
+</head>
+
+<body>
+  <div class="map" id="map"></div>
+  <div id="build-version"></div>
+  <div id="grid-selector">
+    <div class="grid-title">Grid</div>
+    <label><input type="radio" name="grid-size" value="0" checked> None</label>
+    <label><input type="radio" name="grid-size" value="804.672"> ½ mile</label>
+    <label><input type="radio" name="grid-size" value="1000"> 1 km</label>
+    <label><input type="radio" name="grid-size" value="2000"> 2 km</label>
+    <div id="grid-note" hidden>Zoom in to see this grid</div>
+
+    <div class="grid-title" style="margin-top:8px">Colour grid cells by</div>
+    <div id="cell-layer-options">
+    <label><input type="radio" name="cell-layer" id="cell-layer-none" value="none" checked> Off</label>
+    <label><input type="radio" name="cell-layer" id="forest-cells-toggle" value="forest"> Forest cover (% of cell)</label>
+    <label><input type="radio" name="cell-layer" id="reforest-toggle" value="reforest"> Reforestation target</label>
+    <label style="padding-left:22px">Optimum forest cover <input type="number" id="reforest-target" min="0" max="100" value="60" style="width:48px"> %</label>
+    <div id="reforest-legend" style="padding-left:22px;font-size:12px;color:#666" hidden>
+      <span style="color:#238b45">&#9632;</span> add forest &nbsp; <span style="color:#d94801">&#9632;</span> reduce forest
+    </div>
+    </div>
+    <div id="forest-cells-note" style="color:#666;font-size:12px;padding-left:22px" hidden></div>
+
+    <div class="grid-title" style="margin-top:8px">Layers</div>
+    <label><input type="checkbox" id="farms-toggle"> Farm boundaries</label>
+    <div id="farms-note" hidden style="color:#b3261e;font-size:12px">Sign in (top right) to see these</div>
+    <div id="yield-options">
+      <label style="padding-left:22px"><input type="checkbox" id="yield-toggle" disabled> Yield proxy (peak NDVI)
+        <button type="button" id="yield-info-button" title="About the yield proxy" aria-label="About the yield proxy"
+          style="margin-left:2px;width:18px;height:18px;padding:0;border:1px solid #999;border-radius:50%;background:white;color:#555;font-size:11px;font-weight:600;line-height:1;cursor:pointer">i</button>
+      </label>
+    </div>
+    <label><input type="checkbox" id="nlcd-toggle"> NLCD land cover 2024</label>
+    <label style="padding-left:22px"><input type="checkbox" id="nlcd-forest-only"> Forest classes only</label>
+    <label id="nlcd-opacity-row" style="padding-left:22px"><input type="range" id="nlcd-opacity" min="0" max="100" value="75" style="width:90px"> <span id="nlcd-opacity-value">75</span>%</label>
+  </div>
+
+  <div id="draw-toolbar">
+    <button id="clear-button" type="button" title="Clear the selected field" disabled>Clear</button>
+  </div>
+
+  <div id="yield-info" hidden role="dialog" aria-modal="true" aria-labelledby="yield-info-title">
+    <div class="info-card">
+      <button type="button" class="info-close" id="yield-info-close" aria-label="Close">&times;</button>
+      <h2 id="yield-info-title">About the yield proxy</h2>
+      <div class="info-warning"><b>This is a rough proxy, not a yield estimate.</b> It has not been calibrated against real harvested yields and is far from ideal. Use it to compare fields at a glance, not to predict tonnes per hectare.</div>
+
+      <h3>How it is calculated</h3>
+      <ol>
+        <li>Every 10 m pixel inside the field boundary is averaged, date by date, using the Sentinel-2 NDVI data cube. Cloud-masked pixels are skipped.</li>
+        <li>The field's value is the highest of those per-date values across all years, which is the highest point on its NDVI chart. The year it occurs in is shown next to it. The map colours run from red (low) to green (high).</li>
+      </ol>
+      <p>Fields outside the area covered by the data cube have no value.</p>
+
+      <h3>What it does not take into account</h3>
+      <ul>
+        <li><b>Crop type.</b> Different crops reach very different NDVI levels and peak at different times (for example corn, soy, wheat, pasture or fallow), so values are not comparable between crops. The peak year may also be a different crop from this year's.</li>
+        <li><b>Local spatial patterns.</b> Only pixels inside the field are used. Neighbouring fields, field edges, trees, ditches and mixed pixels, and how the field compares with its surroundings, are ignored.</li>
+        <li><b>Timing, clouds and noise.</b> A single date gives the value, so a lucky clear view near peak growth, or a stray bright or hazy observation, can raise or lower it. Dates where only part of the field was clear are included.</li>
+        <li><b>Management and weather.</b> Planting date, rotation, irrigation, harvest timing and stress are not modelled, and NDVI saturates in dense canopies.</li>
+        <li><b>Ground truth.</b> No measured yield data is used.</li>
+      </ul>
+
+      <h3>Ideas for improving it</h3>
+      <ul>
+        <li>Separate crop types (for example with crop-type maps) and compare fields only within the same crop.</li>
+        <li>Use the current season's curve (peak, timing or integrated NDVI) compared with similar fields nearby.</li>
+        <li>Add local context, such as the field's value relative to surrounding fields.</li>
+        <li>Calibrate against measured yields.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div id="login-gate">
+    <div class="gate-card">
+      <h1>Restor Intelligence</h1>
+      <p>Yield and vegetation tool</p>
+      <button id="gate-login-button" type="button" disabled>Sign in with Google</button>
+    </div>
+  </div>
+
+  <div id="login-container">
+    <button id="login-button">
+      <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <circle cx="12" cy="7" r="4"></circle>
+      </svg>
+    </button>
+  </div>
+
+  <div id="ndvi-panel">
+    <div id="ndvi-panel-header">
+      <span id="ndvi-panel-title">NDVI timeseries</span>
+      <div id="ndvi-panel-header-buttons">
+        <div id="ndvi-layer-loading">
+          <span class="ndvi-spinner"></span>
+          <span id="ndvi-layer-loading-text"></span>
+        </div>
+        <div id="ndvi-legend-date"></div>
+        <button id="ndvi-panel-close" title="Close" aria-label="Close">&times;</button>
+      </div>
+    </div>
+    <div id="ndvi-site-info"></div>
+    <div id="ndvi-panel-body">
+      <div id="ndvi-status"></div>
+    </div>
+    <div id="ndvi-settings-panel" hidden>
+      <button id="ndvi-settings-close" type="button" title="Close settings" aria-label="Close settings">&times;</button>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Chart</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-view-mode" value="stacked" checked>
+          <span>Stacked by year (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-view-mode" value="timeline">
+          <span>Continuous timeline</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Map layer</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="ndvi" checked>
+          <span>NDVI (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="rgb">
+          <span>Visible (true color)</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Values</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-value-mode" value="absolute" checked>
+          <span>Absolute (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-value-mode" value="cumulative">
+          <span>Cumulative per year</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Interpolation</div>
+        <label class="ndvi-settings-row">
+          <input type="checkbox" id="ndvi-settings-interpolate">
+          <span>Low coverage (&lt;50% data)</span>
+        </label>
+        <label class="ndvi-settings-row" style="margin-top: -4px;">
+          <input type="checkbox" id="ndvi-settings-wrap-years">
+          <span>Wrap years</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Line color</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-color-mode" value="year" checked>
+          <span>By year (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-color-mode" value="ndvi">
+          <span>By NDVI value</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Y-axis</div>
+        <label class="ndvi-settings-row">
+          <input type="checkbox" id="ndvi-settings-fixed-yaxis">
+          <span>Fix range</span>
+        </label>
+        <div id="ndvi-settings-yaxis-inputs" class="ndvi-settings-row ndvi-settings-yaxis-inputs" hidden>
+          <label>Min <input type="number" id="ndvi-settings-ymin" step="0.05"></label>
+          <label>Max <input type="number" id="ndvi-settings-ymax" step="0.05"></label>
+        </div>
+      </div>
+    </div>
+    <div id="ndvi-panel-footer">
+      <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
+        <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+
+</html>
