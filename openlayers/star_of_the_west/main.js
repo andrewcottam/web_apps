@@ -2233,7 +2233,6 @@ function clearSelection() {
     currentAnalysis = null;
     selectedIndex = null;
     hoveredYearIndex = null;
-    document.getElementById('clear-button').disabled = true;
 }
 
 // Click a farm field to see its NDVI timeseries: the clicked polygon is highlighted
@@ -2252,7 +2251,6 @@ function selectFarmField(farmFeature) {
     hoveredYearIndex = null;
     const highlight = farmFeature.clone();
     drawSource.addFeature(highlight);
-    document.getElementById('clear-button').disabled = false;
     updateYieldReadout(farmFeature);
 
     // Farm features live in the view projection (EPSG:3857); analyzePolygon wants lon/lat.
@@ -2291,13 +2289,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (event.dragging) return;
         map.getTargetElement().style.cursor = fieldAt(event.coordinate) ? 'pointer' : '';
     });
-    document.getElementById('clear-button').addEventListener('click', clearSelection);
 
 
-    document.getElementById('ndvi-panel-close').addEventListener('click', () => {
-        hideNdviPanel();
-        hideNdviLegend();
-    });
+    // Closing the window also deselects the field (there is no separate Clear button).
+    document.getElementById('ndvi-panel-close').addEventListener('click', clearSelection);
     document.getElementById('login-button').addEventListener('click', loginClicked);
     document.getElementById('gate-login-button').addEventListener('click', loginClicked);
 
