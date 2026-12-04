@@ -6,6 +6,7 @@ import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import TileWMS from 'ol/source/TileWMS';
 import ImageCanvas from 'ol/source/ImageCanvas';
+import ImageStatic from 'ol/source/ImageStatic';
 import { Fill, Stroke, Style, Text } from 'ol/style';
 import Feature from 'ol/Feature';
 import LineString from 'ol/geom/LineString';
@@ -63,9 +64,9 @@ const currentSiteKey = 'star-of-the-west';
 function ndviStoreUrl() { return `${BUCKET_URL}/sentinel2_ndvi/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
 function rgbStoreUrl() { return `${BUCKET_URL}/sentinel2_rgb/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
 
-const DEFAULT_LAT = 43.337257;
-const DEFAULT_LON = -83.646689;
-const DEFAULT_ZOOM = 15;
+const DEFAULT_LAT = 43.323714;
+const DEFAULT_LON = -83.620359;
+const DEFAULT_ZOOM = 14.2;
 
 function getUrlParameters() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -99,7 +100,7 @@ const SELECTED_OUTLINE = [new Style({ stroke: new Stroke({ color: '#ffffff', wid
 const SELECTED_OUTLINE_THIN = [new Style({ stroke: new Stroke({ color: '#ffffff', width: 1 }) })]; // while NDVI shows
 const SELECTED_FILL = new Style({ fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }) });
 // How much more transparent the NDVI image is outside the selected field (0-1); set by the
-// "Dim outside field" slider. Applied inside the NDVI layer only, never to the basemap.
+// "Dim outside farm" slider. Applied inside the NDVI layer; the spatial design also uses it to dim the map outside the grid cell.
 let outsideDim = 0.1;
 // Selected field's rings in the cube's CRS, for cutting the dim out of the NDVI canvas.
 function fieldRingsInCrs(feature, crs) {
@@ -228,6 +229,8 @@ document.getElementById('nlcd-forest-only').addEventListener('change', (event) =
     const source = nlcdLayer.getSource();
     source.setTileLoadFunction(event.target.checked ? forestOnlyTileLoader : nlcdDefaultTileLoader);
     source.refresh();
+    const toggle = document.getElementById('nlcd-toggle');
+    if (event.target.checked && !toggle.checked) { toggle.checked = true; toggle.dispatchEvent(new Event('change')); }
 });
 document.getElementById('nlcd-opacity').addEventListener('input', (event) => {
     nlcdLayer.setOpacity(event.target.value / 100);
@@ -247,6 +250,45 @@ const FGB_PROXY_URL = 'https://europe-west6-restor-gis.cloudfunctions.net/fgb_pr
 const FARMS_FGB_SOURCE = 'star_of_the_west_fields';
 const farmGeoJson = new GeoJSON();
 const farmSource = new VectorSource({ strategy: bboxStrategy });
+// Fields can arrive twice (a panned view overlapping an earlier one, or the whole-file load
+// the yield chart does), so each is kept once, keyed by FIELD_ID (or its first vertex).
+const farmKeys = new Set();
+function farmKey(feature) {
+    const id = feature.get('FIELD_ID');
+    if (id !== undefined && id !== null && id !== '') return `id:${id}`;
+    const g = feature.getGeometry();
+    return `xy:${g.getExtent().join(',')}`;
+}
+let allFarmsPromise = null;
+// Reads every field inside the NDVI data cube's footprint, so the yield chart covers all
+// farms rather than just those in the views visited so far.
+let totalFarmsInFile = null; // feature count from the FlatGeobuf header (whole file)
+function loadAllFarms() {
+    if (!allFarmsPromise) {
+        allFarmsPromise = (async () => {
+            if (!current_user) throw new Error('Sign in to load all farms');
+            // Query box = the NDVI data cube's own footprint (in lon/lat).
+            const ndviData = await loadNdviData();
+            const [minX, minY, maxX, maxY] = cubeBoundsLonLat(ndviData);
+            const headers = { Authorization: `Bearer ${await current_user.getIdToken()}` };
+            const features = [];
+            for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX, minY, maxX, maxY }, (h) => { if (h && h.featuresCount) totalFarmsInFile = h.featuresCount; }, false, headers)) {
+                const feature = farmGeoJson.readFeature(f, { featureProjection: 'EPSG:4326', dataProjection: 'EPSG:4326' });
+                if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
+            }
+            farmSource.addFeatures(features);
+        })().catch((e) => { allFarmsPromise = null; throw e; });
+    }
+    return allFarmsPromise;
+}
+// Bounding box of the data cube as [minLon, minLat, maxLon, maxLat].
+function cubeBoundsLonLat(ndviData) {
+    const [x0, y0, x1, y1] = getRasterGeometry(ndviData.x, ndviData.y, ndviData.crs).extent;
+    if (ndviData.crs === 'EPSG:4326') return [x0, y0, x1, y1];
+    if (!ensureProjectionRegistered(ndviData.crs)) throw new Error(`Unsupported CRS for this datacube: ${ndviData.crs}`);
+    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => proj4(ndviData.crs, 'EPSG:4326', p));
+    return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+}
 farmSource.setLoader(async function (extent, _resolution, projection, success, failure) {
     if (!current_user) {
         farmSource.removeLoadedExtent(extent);
@@ -257,7 +299,8 @@ farmSource.setLoader(async function (extent, _resolution, projection, success, f
         const headers = { Authorization: `Bearer ${await current_user.getIdToken()}` };
         const features = [];
         for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX, minY, maxX, maxY }, undefined, false, headers)) {
-            features.push(farmGeoJson.readFeature(f, { featureProjection: projection, dataProjection: 'EPSG:4326' }));
+            const feature = farmGeoJson.readFeature(f, { featureProjection: projection, dataProjection: 'EPSG:4326' });
+            if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
         }
         farmSource.addFeatures(features);
         success?.(features);
@@ -269,7 +312,7 @@ farmSource.setLoader(async function (extent, _resolution, projection, success, f
 });
 const farmLayer = new VectorLayer({
     source: farmSource,
-    visible: false,
+    visible: true, // shown by default (the checkbox in the Layers panel starts ticked)
     zIndex: OVERLAY_Z_INDEX + 3,
     style: farmFieldStyle,
 });
@@ -285,14 +328,7 @@ const YIELD_RAMP = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#91cf60', '#1a9
 // Colour stretch: from the lowest peak NDVI among the loaded fields to just above the
 // highest, recomputed as fields are computed (see updateYieldDomain).
 const YIELD_DOMAIN = [0.6, 0.95];
-const yieldState = { on: false, cubeReady: false, tonnes: false };
-// Indicative conversion of the proxy to tonnes per hectare: a straight line from the 1-5 t/ha
-// scale on the project's yield slide. NOT calibrated against measured yields.
-const TONNES_NDVI_RANGE = [0.6, 0.95]; // peak NDVI that maps to 1 and to 5 t/ha
-function yieldToTonnes(v) {
-    const f = (v - TONNES_NDVI_RANGE[0]) / (TONNES_NDVI_RANGE[1] - TONNES_NDVI_RANGE[0]);
-    return 1 + 4 * Math.max(0, Math.min(1, f));
-}
+const yieldState = { on: false, cubeReady: false };
 
 const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
@@ -304,6 +340,7 @@ const yieldStyleCache = {};
 function updateYieldDomain() {
     let lo = Infinity, hi = -Infinity;
     for (const f of farmSource.getFeatures()) {
+        if (!farmMatchesCrop(f)) continue;
         const v = f.get('yieldValue');
         if (typeof v !== 'number') continue;
         if (v < lo) lo = v;
@@ -314,12 +351,19 @@ function updateYieldDomain() {
     YIELD_DOMAIN[1] = hi + 0.03 * (hi - lo); // a little headroom so the top field isn't off the scale
 }
 function yieldColorIndex(v) {
-    // In t/ha mode the colours use the fixed 1-5 t/ha scale so they match the legend.
-    const [d0, d1] = yieldState.tonnes ? TONNES_NDVI_RANGE : YIELD_DOMAIN;
+    const [d0, d1] = YIELD_DOMAIN;
     const f = (v - d0) / (d1 - d0);
     return Math.max(0, Math.min(YIELD_RAMP.length - 1, Math.floor(f * YIELD_RAMP.length)));
 }
+// Crop filter (left panel): '' = all crops, otherwise the main crop type (CROP without a trailing
+// "(Organic)" / "(Conventional)" subtype).
+let farmCropFilter = '';
+function farmMainCrop(f) { return String(f.get('CROP') || '').replace(/\s*\(.*\)\s*$/, '').trim(); }
+function farmMatchesCrop(f) { return !farmCropFilter || farmMainCrop(f) === farmCropFilter; }
+function filteredFarms() { return farmSource.getFeatures().filter(farmMatchesCrop); }
+
 function farmFieldStyle(feature) {
+    if (!farmMatchesCrop(feature)) return null;
     if (feature === selectedFarmFeature) return currentRaster ? farmSelectedThin : farmSelectedNoFill; // plain white outline, no orange or fill (keeps NDVI visible)
     if (!yieldState.on) return farmBaseStyle;
     const v = feature.get('yieldValue');
@@ -338,7 +382,8 @@ function computeFieldYield(ndviData, geometry) {
     const polygon = geometry.clone();
     if (ndviData.crs !== 'EPSG:4326') polygon.transform('EPSG:4326', ndviData.crs);
     const observations = computeObservations(ndviData, polygon);
-    if (observations.length === 0) return { value: null, year: null, outside: true }; // no cube pixels under the field
+    // outside = no cube pixel centres under the farm; otherwise pixels exist but every scene was cloudy / masked.
+    if (observations.length === 0) return { value: null, year: null, outside: computeObservations.lastPixels === 0 };
     let value = null, year = null;
     for (const o of observations) {
         if (Number.isFinite(o.ndvi) && (value === null || o.ndvi > value)) { value = o.ndvi; year = o.date.getUTCFullYear(); }
@@ -367,14 +412,13 @@ function updateYieldReadout(feature) {
     if (!feature) { titleEl.textContent = 'NDVI timeseries'; infoEl.innerHTML = ''; return; }
     const fieldId = feature.get('FIELD_ID');
     titleEl.innerHTML = escapeHtml(String(feature.get('FARM_NAME') || feature.get('FIELD_NAME') || 'Field'))
-        + (fieldId ? `<span class="panel-title-id" title="Field ID">${escapeHtml(String(fieldId))}</span>` : '');
+        + (fieldId ? `<span class="panel-title-id" title="Farm ID">${escapeHtml(String(fieldId))}</span>` : '')
+        + (fieldAreaHa(feature) !== null ? `<span class="panel-title-ha" title="Site area"><b>${fieldAreaHa(feature).toFixed(1)}</b> ha</span>` : '');
     const items = [];
     const item = (label, valueHtml, { tip, cls = '' } = {}) =>
         `<div class="info-item"${tip ? ` title="${tip}"` : ''}><span class="info-label">${label}</span><span class="info-value ${cls}">${valueHtml}</span></div>`;
     const crop = feature.get('CROP');
     items.push(item('Crop', crop ? `<b>${escapeHtml(String(crop))}</b>` : '\u2013', { cls: 'crop', tip: crop ? escapeHtml(String(crop)) : '' }));
-    const areaHa = fieldAreaHa(feature);
-    items.push(item('Site area', areaHa !== null ? `<b>${areaHa.toFixed(1)}</b> <span class="info-unit">ha</span>` : '\u2013'));
     const v = feature.get('yieldValue');
     if (v === undefined) {
         items.push(item('Yield proxy', 'Computing\u2026'));
@@ -382,16 +426,8 @@ function updateYieldReadout(feature) {
         items.push(item('Yield proxy', feature.get('yieldOutside') ? 'Outside data cube' : 'No clear scenes'));
     } else {
         const chip = `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span>`;
-        if (yieldState.tonnes) {
-            const t = yieldToTonnes(v);
-            items.push(item('Yield',
-                `${chip}<b>${t.toFixed(1)}</b> <span class="info-unit">t/ha</span><span class="info-year">${feature.get('yieldYear')}</span>`,
-                { tip: 'Indicative, not calibrated: peak NDVI 0.60 is shown as 1 t/ha and 0.95 as 5 t/ha' }));
-            if (areaHa !== null) items.push(item('Total', `<b>${(t * areaHa).toFixed(1)}</b> <span class="info-unit">t</span>`, { tip: 'Yield (t/ha) x site area (ha)' }));
-        } else {
-            items.push(item('Yield proxy', `${chip}<b>${v.toFixed(3)}</b><span class="info-year">${feature.get('yieldYear')}</span>`,
-                { tip: 'Highest NDVI on the chart, and the year it occurs' }));
-        }
+        items.push(item('Yield proxy', `${chip}<b>${v.toFixed(3)}</b><span class="info-year">${feature.get('yieldYear')}</span>`,
+            { tip: 'Highest NDVI on the chart, and the year it occurs' }));
     }
     infoEl.innerHTML = items.join('');
 }
@@ -424,7 +460,7 @@ async function computeYieldForLoadedFields(selectedFeature) {
             }
             updateYieldDomain();
             farmLayer.changed();
-            if (yieldState.on) setYieldNote(`Calculating\u2026 ${farmSource.getFeatures().filter((f) => f.get('yieldValue') !== undefined).length} of ${farmSource.getFeatures().length} fields`);
+            if (yieldState.on) setYieldNote(`Calculating\u2026 ${farmSource.getFeatures().filter((f) => f.get('yieldValue') !== undefined).length} of ${farmSource.getFeatures().length} farms`);
             await new Promise((r) => setTimeout(r, 0)); // let the UI breathe between batches
         }
     } finally {
@@ -445,23 +481,8 @@ function syncYieldControls() {
         yieldState.on = false;
         setYieldNote('');
     }
-    const unitsBtn = document.getElementById('yield-units-button');
-    unitsBtn.disabled = !yieldState.on;
-    document.getElementById('yield-chart-button').disabled = !yieldState.on;
-    if (!yieldState.on && yieldState.tonnes) setYieldTonnes(false);
     farmLayer.changed();
 }
-function setYieldTonnes(on) {
-    yieldState.tonnes = on;
-    const btn = document.getElementById('yield-units-button');
-    btn.classList.toggle('active', on);
-    btn.textContent = on ? 'Show as NDVI' : 'Show as t/ha';
-    if (typeof ycDialog !== 'undefined' && !ycDialog.hidden) drawYieldChart();
-    document.getElementById('yield-legend').hidden = !on;
-    farmLayer.changed();
-    if (selectedFarmFeature) updateYieldReadout(selectedFarmFeature);
-}
-document.getElementById('yield-units-button').addEventListener('click', () => setYieldTonnes(!yieldState.tonnes));
 // "About the yield proxy" dialog: the (i) button opens it; the x, a click on the
 // dimmed backdrop, or Escape closes it. The button sits inside the checkbox's label,
 // so its click must not also toggle the layer.
@@ -471,6 +492,7 @@ document.getElementById('yield-info-button').addEventListener('click', (event) =
     event.stopPropagation();
     yieldInfo.hidden = false;
 });
+document.getElementById('yield-chart-howto').addEventListener('click', (e) => { e.preventDefault(); yieldInfo.hidden = false; });
 document.getElementById('yield-info-close').addEventListener('click', () => { yieldInfo.hidden = true; });
 yieldInfo.addEventListener('click', (event) => { if (event.target === yieldInfo) yieldInfo.hidden = true; });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') yieldInfo.hidden = true; });
@@ -487,12 +509,15 @@ document.getElementById('farms-toggle').addEventListener('change', (event) => {
     farmLayer.setVisible(event.target.checked);
     // Hiding the farm boundaries also drops the selected field (its red highlight and
     // the NDVI chart/overlay), since there is nothing left to select it from.
-    if (!event.target.checked) clearSelection();
+    // A selected grid cell isn't a farm, so it stays open.
+    if (!event.target.checked && selectedFarmFeature) clearSelection();
     syncYieldControls();
     if (event.target.checked && !current_user) {
         document.getElementById('farms-note').hidden = false;
     }
 });
+
+syncYieldControls(); // farm boundaries start on, so the yield checkbox starts enabled
 
 // ---- Distance grid ---------------------------------------------------------
 // A line-only grid (no fill) of 0.5 mile / 1 km / 2 km squares for the visible
@@ -574,41 +599,31 @@ function drawRegularGrid(w, s, e, n) {
 const forestCellSource = new VectorSource();
 const FOREST_RAMP = ['#edf8e9', '#c7e9c0', '#a1d99b', '#74c476', '#41ab5d', '#238b45', '#006d2c', '#00441b'];
 const forestStyleCache = {};
-// Both colourings label each cell at its top-left (north-west) corner.
-function cellCornerPoint(feature) {
-    let p = feature.get('nwPoint');
+// Both colourings label each cell at its centre.
+function cellCenterPoint(feature) {
+    let p = feature.get('centerPoint');
     if (!p) {
-        // The polygon's own top-left vertex (survey sections are slightly skewed, so the
-        // bounding-box corner can lie outside the cell).
-        const g = feature.getGeometry();
-        const [minX, minY, maxX, maxY] = g.getExtent();
-        const w = maxX - minX || 1, h = maxY - minY || 1;
-        let best = null, bestScore = Infinity;
-        for (const [x, y] of g.getCoordinates()[0]) {
-            const score = (x - minX) / w + (maxY - y) / h;
-            if (score < bestScore) { bestScore = score; best = [x, y]; }
-        }
-        p = new Point(best);
-        feature.set('nwPoint', p, true);
+        p = feature.getGeometry().getInteriorPoint();
+        feature.set('centerPoint', p, true);
     }
     return p;
 }
-function cellLabel(text, color) {
+function cellLabel(text, tone) { // tone: 'add' (green) or 'cut' (red) text on a white outline; default light text on a dark outline
     return new Text({
         text,
         overflow: true,
-        textAlign: 'left',
-        textBaseline: 'top',
-        offsetX: 8,
-        offsetY: 8,
+        textAlign: 'center',
+        textBaseline: 'middle',
         font: '600 11px -apple-system, BlinkMacSystemFont, sans-serif',
-        fill: new Fill({ color }),
+        // Same treatment as the section ID: light text with a dark outline, readable on any cell colour.
+        fill: new Fill({ color: tone === 'add' ? '#14803c' : tone === 'cut' ? '#d32f2f' : 'rgba(255, 255, 255, 0.95)' }),
+        stroke: tone ? new Stroke({ color: 'rgba(255, 255, 255, 0.95)', width: 3 }) : new Stroke({ color: 'rgba(0, 0, 0, 0.65)', width: 2.5 }),
     });
 }
 // Fill on the polygon, plus the label drawn on the corner point.
 function cellStyles(fillColor, text) {
     const styles = [new Style({ fill: new Fill({ color: fillColor }) })];
-    if (text) styles.push(new Style({ geometry: cellCornerPoint, text }));
+    if (text) styles.push(new Style({ geometry: cellCenterPoint, text }));
     return styles;
 }
 function cellIsBigOnScreen(resolution) {
@@ -622,7 +637,7 @@ function forestCellStyle(feature, resolution) {
     const pct = Math.round(f * 100);
     const label = cellIsBigOnScreen(resolution);
     const key = `${idx}|${label ? pct : ''}`;
-    return forestStyleCache[key] ??= cellStyles(FOREST_RAMP[idx] + 'cc', label ? cellLabel(`${pct}%`, idx >= 5 ? '#fff' : '#222') : null);
+    return forestStyleCache[key] ??= cellStyles(FOREST_RAMP[idx] + 'cc', label ? cellLabel(`${pct}%`) : null);
 }
 const forestCellLayer = new VectorLayer({
     source: forestCellSource,
@@ -752,7 +767,11 @@ async function fetchSurveySections(bbox) {
         geometry: bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326',
         spatialRel: 'esriSpatialRelIntersects', outFields: 'FRSTDIVID', returnGeometry: 'true', f: 'geojson',
     });
-    const response = await fetch(`${PLSS_SECTION_URL}?${params}`);
+    let response = null;
+    for (let attempt = 0; attempt < 3 && !response; attempt++) { // a stalled request must not block the whole analysis
+        try { response = await fetch(`${PLSS_SECTION_URL}?${params}`, { signal: AbortSignal.timeout(20000) }); }
+        catch (err) { if (attempt === 2) throw err; }
+    }
     if (!response.ok) throw new Error(`PLSS request failed: ${response.status}`);
     const json = await response.json();
     if (json.error) throw new Error(`PLSS error: ${json.error.message}`);
@@ -761,7 +780,11 @@ async function fetchSurveySections(bbox) {
         const g = f.geometry;
         if (!g) continue;
         const polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
-        for (const p of polys) quarters.push(p[0]); // outer ring of each section, as published
+        for (const p of polys) {
+            const ring = p[0]; // outer ring of each section, as published
+            ring.id = f.properties && f.properties.FRSTDIVID; // unique section ID, e.g. MI190110N0070E0SN270
+            quarters.push(ring);
+        }
     }
     return quarters;
 }
@@ -791,7 +814,11 @@ async function updateSurveyGrid(w, s, e, n, requestId) {
         note.hidden = false;
         return;
     }
-    gridSource.addFeatures(inView.map((ring) => new Feature(new LineString(ring))));
+    gridSource.addFeatures(inView.map((ring) => {
+        const line = new Feature(new LineString(ring));
+        if (ring.id) line.set('cellId', String(ring.id).slice(-5)); // e.g. SN140: section type + number
+        return line;
+    }));
     scheduleForestCover({ cells: inView });
 }
 
@@ -813,9 +840,16 @@ async function forestFractionsForCells(cells, stillWanted = () => true) {
         bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H,
         format: 'image/png', transparent: 'true',
     });
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('NLCD image failed to load')); img.src = url; });
+    let img = null;
+    for (let attempt = 0; attempt < 3 && !img; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt)); // the MRLC server sometimes returns 500s
+        const candidate = new Image();
+        candidate.crossOrigin = 'anonymous';
+        try {
+            await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('NLCD image timed out')), 30000); candidate.onload = () => { clearTimeout(t); resolve(); }; candidate.onerror = () => { clearTimeout(t); reject(new Error('NLCD image failed to load')); }; candidate.src = url; });
+            img = candidate;
+        } catch (err) { if (attempt === 2) throw err; }
+    }
     if (!stillWanted()) return null;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
@@ -880,7 +914,7 @@ function reforestStyle(feature, resolution) {
         const bin = Math.min(Math.floor(Math.abs(delta) / 10), (delta >= 0 ? REFOREST_ADD_RAMP : REFOREST_CUT_RAMP).length - 1);
         const color = delta === 0 ? '#ffffff55' : (delta > 0 ? REFOREST_ADD_RAMP : REFOREST_CUT_RAMP)[bin] + 'cc';
         const dark = delta > 0 ? bin >= 4 : delta < 0 ? bin >= 4 : false;
-        reforestStyleCache[key] = cellStyles(color, label ? cellLabel(label, dark ? '#fff' : '#222') : null);
+        reforestStyleCache[key] = cellStyles(color, label ? cellLabel(label, delta > 0 ? 'add' : delta < 0 ? 'cut' : undefined) : null);
     }
     return reforestStyleCache[key];
 }
@@ -891,6 +925,45 @@ const reforestLayer = new VectorLayer({
     style: reforestStyle,
 });
 map.addLayer(reforestLayer);
+
+// Short BLM section ID (last 5 characters of FRSTDIVID, e.g. SN140), small and grey in the
+// top-right corner of each survey cell whenever the BLM grid is on.
+function cellNEPoint(feature) {
+    let p = feature.get('nePoint');
+    if (!p) {
+        const g = feature.getGeometry();
+        const [minX, minY, maxX, maxY] = g.getExtent();
+        const w = maxX - minX || 1, h = maxY - minY || 1;
+        let best = null, bestScore = Infinity;
+        const coords = g.getCoordinates();
+        for (const [x, y] of (Array.isArray(coords[0][0]) ? coords[0] : coords)) {
+            const score = (maxX - x) / w + (maxY - y) / h;
+            if (score < bestScore) { bestScore = score; best = [x, y]; }
+        }
+        p = new Point(best);
+        feature.set('nePoint', p, true);
+    }
+    return p;
+}
+const cellIdStyleCache = {};
+const cellIdLayer = new VectorLayer({
+    source: gridSource,
+    zIndex: OVERLAY_Z_INDEX + 1.7,
+    style: (feature, resolution) => {
+        const id = feature.get('cellId');
+        if (!id || gridSizeMeters !== SECTION_M || !cellIsBigOnScreen(resolution)) return null;
+        return cellIdStyleCache[id] ??= new Style({
+            geometry: cellNEPoint,
+            text: new Text({
+                text: id, overflow: true, textAlign: 'right', textBaseline: 'top', offsetX: -8, offsetY: 8,
+                font: '10px -apple-system, BlinkMacSystemFont, sans-serif',
+                fill: new Fill({ color: 'rgba(255, 255, 255, 0.92)' }),
+                stroke: new Stroke({ color: 'rgba(0, 0, 0, 0.65)', width: 2.5 }),
+            }),
+        });
+    },
+});
+map.addLayer(cellIdLayer);
 
 function onForestLayerToggled() {
     document.getElementById('reforest-legend').hidden = !reforestLayer.getVisible();
@@ -905,7 +978,7 @@ function onForestLayerToggled() {
 // fall back to Off if a grid is switched off while a colouring is selected.
 function syncCellLayerControls() {
     const hasGrid = gridSizeMeters > 0;
-    document.querySelectorAll('input[name="cell-layer"], #reforest-target').forEach((el) => { el.disabled = !hasGrid; });
+    document.querySelectorAll('input[name="cell-layer"]').forEach((el) => { el.disabled = !hasGrid; });
     document.getElementById('cell-layer-options').style.opacity = hasGrid ? '' : '0.5';
     if (!hasGrid) {
         document.getElementById('cell-layer-none').checked = true;
@@ -923,7 +996,11 @@ document.querySelectorAll('input[name="cell-layer"]').forEach((radio) => {
         onForestLayerToggled();
     });
 });
-document.getElementById('reforest-target').addEventListener('input', () => reforestLayer.changed());
+document.getElementById('reforest-target').addEventListener('input', () => {
+    reforestLayer.changed();
+    ycRedrawIfOpen(); // the optimum chart follows this setting
+    if (cellState.ring && cellState.summary) renderCellSummary(cellState.summary.cell, cellState.summary.forest);
+});
 
 map.on('moveend', updateGrid);
 const GRID_SIZES = [0, 1000, 2000, SECTION_M]; // None, 1 km, 2 km, BLM (survey sections, ~1 mile)
@@ -931,6 +1008,7 @@ const gridSlider = document.getElementById('grid-size-slider');
 function applyGridSlider() {
     const i = Number(gridSlider.value);
     gridSizeMeters = GRID_SIZES[i];
+    clearGridCell(true); // a selected cell belongs to the old grid
     document.querySelectorAll('#grid-slider .gs-labels button').forEach((b) => b.classList.toggle('active', Number(b.dataset.i) === i));
     syncCellLayerControls();
     updateGrid();
@@ -980,6 +1058,11 @@ const DEFAULT_LOGIN_ICON = `
 function onAuthChangedRefreshFarms() {
     document.getElementById('farms-note').hidden = !!current_user || !farmLayer.getVisible();
     farmSource.clear();
+    farmKeys.clear();
+    allFarmsPromise = null;
+    precompute.promise = null;
+    document.getElementById('yield-chart-button').disabled = true;
+    for (const k of Object.keys(forestByGrid)) delete forestByGrid[k];
 }
 
 // Until a user is signed in the whole app is covered by #login-gate (a grey screen
@@ -1020,8 +1103,11 @@ onAuthStateChanged(auth, (user) => {
 // Once signed in (including a restored session at page load), start fetching both data
 // cubes straight away instead of waiting for the first click / "Visible" switch.
 function preloadCubes() {
-    loadNdviData().catch((e) => console.error('NDVI cube preload failed:', e));
-    loadRgbData().catch((e) => console.error('RGB cube preload failed:', e));
+    // As soon as the NDVI cube is in, read every farm field and compute all their yield
+    // proxies (yield layer on or not), so the layer, the panel and the chart are ready.
+    loadNdviData()
+        .then(() => precomputeAll())
+        .catch((e) => console.error('NDVI cube / yield preload failed:', e));
 }
 
 async function loginClicked() {
@@ -1410,6 +1496,7 @@ function computeObservations(ndviData, polygon) {
             }
         }
     }
+    computeObservations.lastPixels = insideIdx.length;
     if (insideIdx.length === 0) return [];
 
     const observations = [];
@@ -1620,12 +1707,27 @@ function escapeHtml(str) {
 // across multiple draws.
 let currentAnalysis = null;
 
-// Color per year (all markers are plain circles), cycled if a site ever spans
-// more years than this.
-const YEAR_COLORS = ['#6b9b5e', '#4a7fb5', '#c9852f', '#8a4ab5', '#c94f63', '#2fa89c'];
-
-function yearColor(index) {
-    return YEAR_COLORS[index % YEAR_COLORS.length];
+// Year colours: a sequence over the years in the chart, oldest to newest, picked in the
+// settings dialog. 'emphasis' greys every year except the latest.
+const YEAR_RAMPS = {
+    original: { label: 'Default', cycle: ['#6b9b5e', '#4a7fb5', '#c9852f', '#8a4ab5', '#c94f63', '#2fa89c'] },
+    rainbow: { label: 'Rainbow', stops: ['#5e4fa2', '#3288bd', '#66c2a5', '#abdda4', '#fdae61', '#f46d43', '#d53e4f'] },
+    grayscale: { label: 'Grayscale', stops: ['#c6c6c4', '#8a8a87', '#4d4d4b', '#1c1c1b'] },
+    blue: { label: 'Single hue (blue)', stops: ['#bcd6ee', '#6aa6dc', '#2a78d6', '#0c3d7a'] },
+    emphasis: { label: 'Emphasis (latest year)', emphasis: true },
+};
+let yearColorCount = 1; // number of years in the chart being drawn
+function rampColor(stops, t) {
+    const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+    const n = stops.length - 1, x = Math.min(n - 1e-9, Math.max(0, t * n)), i = Math.floor(x), f = x - i;
+    const a = hex(stops[i]), b = hex(stops[i + 1]);
+    return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+}
+function yearColor(index, count = yearColorCount) {
+    const ramp = YEAR_RAMPS[chartConfig.yearRamp] || YEAR_RAMPS.original;
+    if (ramp.cycle) return ramp.cycle[index % ramp.cycle.length]; // the earlier palette, repeated
+    if (ramp.emphasis) return index === count - 1 ? '#2a78d6' : '#b9b8b0';
+    return rampColor(ramp.stops, count > 1 ? index / (count - 1) : 1);
 }
 
 // Non-leap-year cumulative day-of-year at the start of each month — used only for
@@ -1674,6 +1776,7 @@ let chartConfig = {
     fixedYAxis: false, // when true, use yAxisMin/yAxisMax instead of the auto-computed domain
     yAxisMin: 0,
     yAxisMax: 1,
+    yearRamp: 'original', // see YEAR_RAMPS
     colorMode: 'year', // 'year' = flat per-year palette (default); 'ndvi' = colored by NDVI value
     valueMode: 'absolute', // 'absolute' = each point's own NDVI (default); 'cumulative' = running yearly total
     layerMode: 'ndvi', // 'ndvi' = NDVI colormap raster (default); 'rgb' = true-color composite, see loadRgbData
@@ -1971,6 +2074,7 @@ function buildWrapExtension(edge, neighborEdge, boundaryDate, virtualDay, yMin, 
 // for the initial chart render and to regenerate just the series (via #ndvi-
 // series-group's innerHTML) whenever a month or display-config toggle changes.
 function buildSeriesMarkup(observations, years) {
+    yearColorCount = years.length;
     const { yMin, yMax } = computeYDomain(observations, years);
     if (isTimeline()) return buildTimelineSeriesMarkup(observations, years, yMin, yMax);
     let series = '';
@@ -2227,6 +2331,7 @@ function drawChart() {
     // Displayed latest-year-first (colors still tied to each year's original
     // ascending index, so they stay consistent with the chart regardless of this
     // display order).
+    yearColorCount = years.length;
     const legendRows = years
         .map((year, yearIndex) => ({ year, color: yearColor(yearIndex) }))
         .reverse()
@@ -2522,7 +2627,7 @@ async function analyzePolygon(polygonFeature) {
 
         const observations = computeObservations(ndviData, polygon);
         if (observations.length === 0) {
-            setNdviStatus("The selected field doesn't overlap this site's data grid.", true);
+            setNdviStatus("The selected farm doesn't overlap this site's data grid.", true);
             return;
         }
 
@@ -2538,8 +2643,10 @@ async function analyzePolygon(polygonFeature) {
 // ---------------------------------------------------------------------------
 
 function clearSelection() {
+    clearGridCell();
     selectedFarmFeature = null;
     farmLayer.changed();
+    ycRedrawIfOpen();
     updateYieldReadout(null);
     drawSource.clear();
     hideNdviPanel();
@@ -2553,6 +2660,8 @@ function clearSelection() {
 // (on the same layer the drawn polygon used to be) and run through the same
 // analyzePolygon pipeline. Only the farm-boundaries layer is selectable.
 let selectedFarmFeature = null;
+// Redraw the yield chart (if it is open) so it highlights the selected field's point.
+function ycRedrawIfOpen() { try { if (!ycDialog.hidden && ycState.hit) drawYieldChart(); } catch { /* chart not initialised yet */ } }
 
 // Farm features live in the view projection (EPSG:3857); analyzePolygon wants lon/lat.
 function analyzeSelectedField() {
@@ -2574,7 +2683,9 @@ function applyCloudThreshold() {
 }
 
 function selectFarmField(farmFeature) {
+    clearGridCell();
     selectedFarmFeature = farmFeature;
+    ycRedrawIfOpen();
     farmLayer.changed(); // restyle: the selected field is drawn white
     drawSource.clear();
     // Drop the previous field's NDVI map overlay and selected date, as starting a new
@@ -2591,6 +2702,529 @@ function selectFarmField(farmFeature) {
     // Compute the yield proxy for this field (and, once the cube is loaded, the rest).
     computeYieldForLoadedFields(farmFeature).catch((e) => console.error('Yield computation failed:', e));
 }
+
+// ---- Grid cell selection ---------------------------------------------------------
+// Clicking a grid cell (not a farm) highlights it and turns the farm/NDVI panel into a
+// short cell summary: its ID, forest area (NLCD 2024), the reforestation change needed,
+// and a button that zooms the cell into the free space on the right of the screen.
+const cellHighlightSource = new VectorSource();
+const CELL_OUTLINE_STYLES = [
+    new Style({ stroke: new Stroke({ color: 'rgba(0, 0, 0, 0.55)', width: 5 }) }),
+    new Style({ stroke: new Stroke({ color: '#ffeb3b', width: 3 }) }),
+];
+const CELL_FILLED_STYLES = [new Style({ fill: new Fill({ color: 'rgba(255, 235, 59, 0.10)' }) }), ...CELL_OUTLINE_STYLES];
+const cellHighlightLayer = new VectorLayer({
+    source: cellHighlightSource,
+    zIndex: OVERLAY_Z_INDEX + 2.5,
+    // Yellow wash while the cell is just selected; outline only once zoomed in on it.
+    style: () => (cellState.zoomed ? CELL_OUTLINE_STYLES : CELL_FILLED_STYLES),
+});
+map.addLayer(cellHighlightLayer);
+const cellState = { ring: null, token: 0, zoomed: false };
+
+function gridCellAt(coordinate) {
+    const [lon, lat] = coordinate;
+    if (gridSizeMeters === SECTION_M) {
+        const rings = plssCache ? plssCache.quarters : [];
+        const ring = rings.find((r) => pointInRing(lon, lat, r));
+        return ring ? { ring, id: ring.id ? String(ring.id).slice(-5) : '' } : null;
+    }
+    if (!gridSizeMeters) return null;
+    const toUtm = proj4('EPSG:4326', GRID_PROJ_DEF);
+    const [x, y] = toUtm.forward([lon, lat]);
+    const c = Math.floor(x / gridSizeMeters), r = Math.floor(y / gridSizeMeters);
+    const ring = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1], [c, r]].map(([cx, cy]) => toUtm.inverse([cx * gridSizeMeters, cy * gridSizeMeters]));
+    return { ring, id: '' };
+}
+
+function renderCellSummary(cell, forest) {
+    cellState.summary = { cell, forest }; // so it can be redrawn when the optimum forest cover changes
+    // Hectare equivalents (from the 30 m land-cover raster) appear under each percentage once the cell has been zoomed to.
+    const totalHa = designState.data ? designAreas(designState.data, true).total : null;
+    const sgn = (v, signed) => (signed && v > 0 ? '+' : signed && v < 0 ? '\u2212' : '');
+    // Main line and sub line swap once hectares are known: hectares on top, percentage underneath.
+    const pair = (pct, ha, signed, tint = '') => {
+        const st = tint ? ` style="${tint}"` : '';
+        const pctHtml = `${sgn(pct, signed)}${Math.abs(pct)}<span class="info-unit">%</span>`;
+        if (totalHa === null) return { value: `<b${st}>${sgn(pct, signed)}${Math.abs(pct)}</b><span class="info-unit"${st}>%</span>`, sub: '' };
+        return { value: `<b${st}>${sgn(ha, signed)}${fmtHa(Math.abs(ha))}</b><span class="info-unit"${st}>ha</span>`, sub: `<span class="info-ha"${st}>${pctHtml}</span>` };
+    };
+    const item = (label, p, tip) =>
+        `<div class="info-item"${tip ? ` title="${tip}"` : ''}><span class="info-label">${label}</span><span class="info-value">${p.value}</span>${p.sub}</div>`;
+    document.getElementById('ndvi-panel-title').innerHTML =
+        'Grid cell' + (cell.id ? `<span class="panel-title-id">${escapeHtml(cell.id)}</span>` : '')
+        + (totalHa === null ? '' : `<span class="panel-title-ha" title="Area of the grid cell"><b>${fmtHa(totalHa)}</b> ha</span>`);
+    const items = [];
+    const text = (v) => ({ value: v, sub: '' });
+    if (forest === undefined) {
+        items.push(item('Forest area', text('Reading\u2026')));
+    } else if (forest === null) {
+        items.push(item('Forest area', text('No data')));
+    } else {
+        const pct = Math.round(forest * 100);
+        const forestHa = totalHa === null ? 0 : designAreas(designState.data, true).forest;
+        items.push(item('Forest area', pair(pct, forestHa, false)));
+        // The target and the change needed only exist once an optimum forest cover has been entered.
+        const entered = parseFloat(document.getElementById('reforest-target').value);
+        if (!Number.isFinite(entered)) { document.getElementById('ndvi-site-info').innerHTML = items.join(''); return; }
+        const target = reforestTarget(), delta = Math.round(target - forest * 100);
+        // Red when the reforestation needed is more than the plantable land available.
+        const short = delta > 0 && totalHa !== null && ((target / 100) * totalHa - forestHa) > designAreas(designState.data, designState.wetlandsExcluded).plantable;
+        const tint = short ? 'color:#d32f2f' : delta > 0 ? 'color:#14803c' : delta < 0 ? 'color:#d32f2f' : '';
+        items.push(item('Target', pair(target, (target / 100) * (totalHa || 0), false), 'Optimum set in the natural vegetation cover optimizer'));
+        const need = delta > 0 ? 'Reforestation required' : delta < 0 ? 'Deforestation required' : 'Target met';
+        items.push(item(need, pair(delta, (target / 100) * (totalHa || 0) - forestHa, true, tint), `Change in forest area needed to reach ${target}%`));
+    }
+    document.getElementById('ndvi-site-info').innerHTML = items.join('');
+}
+
+async function selectGridCell(coordinate) {
+    const cell = gridCellAt(coordinate);
+    if (!cell) return;
+    // Leave any open farm: its highlight, NDVI overlay and chart state go; the panel stays.
+    selectedFarmFeature = null;
+    farmLayer.changed();
+    ycRedrawIfOpen();
+    drawSource.clear();
+    hideNdviLegend();
+    currentAnalysis = null; selectedIndex = null; hoveredYearIndex = null;
+
+    const token = ++cellState.token;
+    cellState.ring = cell.ring;
+    cellState.zoomed = false;
+    leaveCellDesign();
+    document.getElementById('ndvi-settings-panel').hidden = true;
+    cellHighlightSource.clear();
+    cellHighlightSource.addFeature(new Feature(new Polygon([cell.ring])));
+    document.getElementById('ndvi-panel').classList.add('cell-mode');
+    showNdviPanel();
+
+    // Forest share: use the coloured cell if it is already computed, else read it now.
+    let forest;
+    const hit = forestCellSource.forEachFeatureIntersectingExtent(
+        [coordinate[0], coordinate[1], coordinate[0], coordinate[1]],
+        (f) => (f.getGeometry().intersectsCoordinate(coordinate) ? f : undefined));
+    if (hit) forest = hit.get('forest');
+    renderCellSummary(cell, forest);
+    if (forest === undefined) {
+        try {
+            forest = (await forestFractionsForCells([cell.ring], () => token === cellState.token))?.[0];
+        } catch (e) {
+            console.error('Grid cell forest cover failed:', e);
+            forest = null;
+        }
+        if (token !== cellState.token) return;
+        renderCellSummary(cell, forest === undefined ? null : forest);
+    }
+}
+
+function clearGridCell(hidePanel = false) {
+    leaveCellDesign();
+    document.getElementById('ndvi-settings-panel').hidden = true;
+    cellState.token++;
+    cellState.ring = null;
+    cellHighlightSource.clear();
+    const panel = document.getElementById('ndvi-panel');
+    if (panel.classList.contains('cell-mode')) {
+        panel.classList.remove('cell-mode');
+        document.getElementById('ndvi-panel-title').textContent = 'NDVI timeseries';
+        document.getElementById('ndvi-site-info').innerHTML = '';
+        if (hidePanel) hideNdviPanel();
+    }
+}
+
+// ---- Spatial design: step 1, baseline --------------------------------------------
+// Inside the zoomed grid cell, NLCD 2024 is read as a ~30 m raster and every pixel gets a class:
+// existing forest, excluded (water, developed, wetlands: nothing can be planted there) or plantable.
+// The later design steps (shelter belts, blocks, manual edits) all work on this raster.
+const NLCD_PALETTE = [ // official NLCD colours as served by the MRLC WMS
+    [11, 'water', [71, 107, 160]], [12, 'water', [209, 222, 248]],
+    [21, 'developed', [221, 201, 201]], [22, 'developed', [216, 147, 130]], [23, 'developed', [237, 0, 0]], [24, 'developed', [171, 0, 0]],
+    [31, 'open', [179, 172, 159]],
+    [41, 'forest', [104, 170, 99]], [42, 'forest', [28, 99, 48]], [43, 'forest', [181, 201, 142]],
+    [52, 'open', [204, 184, 121]], [71, 'open', [223, 223, 194]], [81, 'open', [219, 216, 61]], [82, 'open', [170, 112, 40]],
+    [90, 'wetland', [186, 216, 234]], [95, 'wetland', [112, 163, 186]],
+];
+// Pixel classes in the design raster.
+const DC = { OUTSIDE: 0, FOREST: 1, WATER: 2, DEVELOPED: 3, WETLAND: 4, PLANTABLE: 5 };
+const DESIGN_PIXEL_HA = 0.09; // 30 m x 30 m
+const designState = { data: null, layer: null, show: { forest: true, excluded: true, plantable: false, planted: true, yield: false }, wetlandsExcluded: true, token: 0,
+    step: 'baseline', yield: null, plant: null };
+
+async function loadCellLandCover(ring) {
+    let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+    for (const [lon, lat] of ring) { minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon); minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); }
+    const degLat = 30 / 111320, degLon = degLat / Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
+    const W = Math.min(1024, Math.ceil((maxLon - minLon) / degLon)), H = Math.min(1024, Math.ceil((maxLat - minLat) / degLat));
+    const url = 'https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
+        service: 'WMS', version: '1.1.1', request: 'GetMap', layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
+        bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H, format: 'image/png', transparent: 'true',
+    });
+    let img = null;
+    for (let attempt = 0; attempt < 3 && !img; attempt++) {
+        if (attempt) await new Promise((res) => setTimeout(res, 1500 * attempt));
+        const cand = new Image();
+        cand.crossOrigin = 'anonymous';
+        try {
+            await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('NLCD image timed out')), 30000); cand.onload = () => { clearTimeout(t); res(); }; cand.onerror = () => { clearTimeout(t); rej(new Error('NLCD image failed to load')); }; cand.src = url; });
+            img = cand;
+        } catch (err) { if (attempt === 2) throw err; }
+    }
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, W, H).data;
+    const classes = new Uint8Array(W * H);
+    const kindToClass = { forest: DC.FOREST, water: DC.WATER, developed: DC.DEVELOPED, wetland: DC.WETLAND, open: DC.PLANTABLE };
+    for (let j = 0; j < H; j++) {
+        const lat = maxLat - ((j + 0.5) / H) * (maxLat - minLat);
+        for (let i = 0; i < W; i++) {
+            const lon = minLon + ((i + 0.5) / W) * (maxLon - minLon);
+            if (!pointInRing(lon, lat, ring)) continue; // outside the cell polygon
+            const k = (j * W + i) * 4;
+            if (px[k + 3] === 0) continue; // no data
+            let best = null, bd = 1e9;
+            for (const [, kind, [pr, pg, pb]] of NLCD_PALETTE) {
+                const d = Math.abs(px[k] - pr) + Math.abs(px[k + 1] - pg) + Math.abs(px[k + 2] - pb);
+                if (d < bd) { bd = d; best = kind; }
+            }
+            if (bd <= 24) classes[j * W + i] = kindToClass[best];
+        }
+    }
+    return { classes, W, H, bbox: [minLon, minLat, maxLon, maxLat] };
+}
+
+// Hectares per class, with wetlands counted as excluded or plantable depending on the toggle.
+function designAreas(data, wetlandsExcluded) {
+    const n = new Array(6).fill(0);
+    for (const c of data.classes) n[c]++;
+    const ha = (c) => n[c] * DESIGN_PIXEL_HA;
+    const total = ha(DC.FOREST) + ha(DC.WATER) + ha(DC.DEVELOPED) + ha(DC.WETLAND) + ha(DC.PLANTABLE);
+    return {
+        total, forest: ha(DC.FOREST), water: ha(DC.WATER), developed: ha(DC.DEVELOPED), wetland: ha(DC.WETLAND),
+        plantable: ha(DC.PLANTABLE) + (wetlandsExcluded ? 0 : ha(DC.WETLAND)),
+    };
+}
+
+const DESIGN_COLOURS = {
+    forest: [35, 139, 69], unsuitable: [120, 120, 120], plantable: [244, 196, 48], planted: [139, 195, 74],
+};
+function renderDesignLayer() {
+    const d = designState.data;
+    if (designState.layer) { map.removeLayer(designState.layer); designState.layer = null; }
+    if (!d) return;
+    const cv = document.createElement('canvas');
+    cv.width = d.W; cv.height = d.H;
+    const ctx = cv.getContext('2d');
+    const img = ctx.createImageData(d.W, d.H);
+    const { show, wetlandsExcluded } = designState;
+    const reforest = designState.step === 'reforest';
+    let yLo = 0, yHi = 1;
+    if (reforest && show.yield && designState.yield) { [yLo, yHi] = designState.yield.range; }
+    for (let i = 0; i < d.classes.length; i++) {
+        const c = d.classes[i];
+        let col = null;
+        if (reforest) {
+            if (c === DC.FOREST && show.forest) col = DESIGN_COLOURS.forest;
+            else if (designState.plant && designState.plant.planted[i] && show.planted) col = DESIGN_COLOURS.planted;
+            else if (c === DC.PLANTABLE && show.yield && designState.yield) {
+                const v = designState.yield.smooth[i];
+                if (Number.isFinite(v)) col = yieldRampColour((v - yLo) / (yHi - yLo || 1));
+            }
+            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 170; }
+            continue;
+        }
+        if (c === DC.FOREST && show.forest) col = DESIGN_COLOURS.forest;
+        else if ((c === DC.WATER || c === DC.DEVELOPED || (c === DC.WETLAND && wetlandsExcluded)) && show.excluded) col = DESIGN_COLOURS.unsuitable;
+        else if ((c === DC.PLANTABLE || (c === DC.WETLAND && !wetlandsExcluded)) && show.plantable) col = DESIGN_COLOURS.plantable;
+        if (!col) continue;
+        img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 150;
+    }
+    ctx.putImageData(img, 0, 0);
+    designState.layer = new ImageLayer({
+        source: new ImageStatic({ url: cv.toDataURL('image/png'), imageExtent: d.bbox, projection: 'EPSG:4326', interpolate: false }),
+        zIndex: OVERLAY_Z_INDEX + 2.4,
+    });
+    map.addLayer(designState.layer);
+}
+
+// Low-to-high yield colours for the yield surface (red, yellow, green).
+function yieldRampColour(t) {
+    const stops = [[215, 48, 39], [254, 224, 139], [26, 152, 80]];
+    t = Math.min(1, Math.max(0, t));
+    const k = t * 2, i = Math.min(1, Math.floor(k)), f = k - i;
+    return stops[i].map((c, n) => Math.round(c + (stops[i + 1][n] - c) * f));
+}
+
+// Multi-year mean of each year's peak NDVI, per 30 m design pixel (the cube is 10 m, so a 3 x 3 block each),
+// then a light smoothing so the lowest-yield land comes out in blocks rather than scattered pixels.
+async function computeDesignYield(d) {
+    const cube = await loadNdviData();
+    if (!ensureProjectionRegistered(cube.crs)) throw new Error(`Unsupported CRS ${cube.crs}`);
+    const fwd = proj4('EPSG:4326', cube.crs);
+    const { ndvi, x, y, dates, sceneCloud } = cube;
+    const [nt, ny, nx] = ndvi.shape, data = ndvi.data;
+    const x0 = x.data[0], dx = x.data[1] - x.data[0], y0 = y.data[0], dy = y.data[1] - y.data[0];
+    const years = [...new Set(dates.map((t) => t.getUTCFullYear()))].sort();
+    const yi = dates.map((t) => years.indexOf(t.getUTCFullYear()));
+    const clearT = [];
+    for (let t = 0; t < nt; t++) if (sceneIsClear(cube, t)) clearT.push(t);
+    const cache = new Float32Array(nx * ny).fill(-2); // -2 = not computed yet, NaN = no data
+    const peaks = new Float32Array(years.length);
+    const cubeMean = (idx) => {
+        if (cache[idx] !== -2) return cache[idx];
+        peaks.fill(-Infinity);
+        for (const t of clearT) { const v = data[t * ny * nx + idx]; if (v > peaks[yi[t]]) peaks[yi[t]] = v; }
+        let sum = 0, cnt = 0;
+        for (const p of peaks) if (p > -Infinity) { sum += p; cnt++; }
+        return (cache[idx] = cnt ? sum / cnt : NaN);
+    };
+    const [minLon, minLat, maxLon, maxLat] = d.bbox;
+    const raw = new Float32Array(d.W * d.H).fill(NaN);
+    for (let j = 0; j < d.H; j++) {
+        const lat = maxLat - ((j + 0.5) / d.H) * (maxLat - minLat);
+        for (let i = 0; i < d.W; i++) {
+            const k = j * d.W + i;
+            if (d.classes[k] !== DC.PLANTABLE) continue; // only land that could be planted needs a yield
+            const lon = minLon + ((i + 0.5) / d.W) * (maxLon - minLon);
+            const [X, Y] = fwd.forward([lon, lat]);
+            const ci = Math.round((X - x0) / dx), cj = Math.round((Y - y0) / dy);
+            let sum = 0, cnt = 0;
+            for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+                const ii = ci + a, jj = cj + b;
+                if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+                const m = cubeMean(jj * nx + ii);
+                if (Number.isFinite(m)) { sum += m; cnt++; }
+            }
+            if (cnt) raw[k] = sum / cnt;
+        }
+    }
+    // Box smoothing over valid neighbours (radius 2 pixels, about 60 m).
+    const smooth = new Float32Array(raw.length).fill(NaN);
+    for (let j = 0; j < d.H; j++) for (let i = 0; i < d.W; i++) {
+        const k = j * d.W + i;
+        if (!Number.isFinite(raw[k])) continue;
+        let sum = 0, cnt = 0;
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+            const ii = i + a, jj = j + b;
+            if (ii < 0 || jj < 0 || ii >= d.W || jj >= d.H) continue;
+            const v = raw[jj * d.W + ii];
+            if (Number.isFinite(v)) { sum += v; cnt++; }
+        }
+        smooth[k] = sum / cnt;
+    }
+    const vals = [...smooth].filter(Number.isFinite).sort((p, q) => p - q);
+    const range = vals.length ? [vals[Math.floor(vals.length * 0.05)], vals[Math.floor(vals.length * 0.95)]] : [0, 1];
+    return { raw, smooth, range };
+}
+
+// Reforest: take plantable pixels from the lowest (smoothed) yield upwards until the hectares needed are covered.
+function computePlanting() {
+    const d = designState.data, yd = designState.yield;
+    if (!d || !yd) return null;
+    const a = designAreas(d, true);
+    const needHa = Math.max(0, (reforestTarget() / 100) * a.total - a.forest);
+    const cand = [];
+    for (let k = 0; k < d.classes.length; k++) if (d.classes[k] === DC.PLANTABLE) cand.push(k);
+    cand.sort((p, q) => (Number.isFinite(yd.smooth[p]) ? yd.smooth[p] : Infinity) - (Number.isFinite(yd.smooth[q]) ? yd.smooth[q] : Infinity));
+    const n = Math.min(cand.length, Math.ceil(needHa / DESIGN_PIXEL_HA - 1e-9));
+    const planted = new Uint8Array(d.classes.length);
+    let lost = 0, total = 0;
+    const prod = (k) => (Number.isFinite(yd.raw[k]) ? Math.max(0, tonnesPerHa(yd.raw[k])) * DESIGN_PIXEL_HA : 0);
+    for (const k of cand) total += prod(k);
+    for (let m = 0; m < n; m++) { planted[cand[m]] = 1; lost += prod(cand[m]); }
+    return { planted, n, ha: n * DESIGN_PIXEL_HA, needHa, plantableHa: cand.length * DESIGN_PIXEL_HA,
+        lostPct: total ? (lost / total) * 100 : 0, evenPct: cand.length ? (n / cand.length) * 100 : 0 };
+}
+
+async function ensureDesignYield() {
+    const token = designState.token;
+    if (designState.yield || !designState.data) return;
+    renderDesignPanel('Reading NDVI to find the lowest-yield land…');
+    try {
+        const yd = await computeDesignYield(designState.data);
+        if (token !== designState.token) return;
+        designState.yield = yd;
+    } catch (e) {
+        console.error('Design yield failed:', e);
+        if (token === designState.token) renderDesignPanel(`Could not read NDVI: ${e && e.message || e}`);
+        return;
+    }
+    renderDesignPanel();
+}
+
+function fmtHa(v) { return v >= 100 ? String(Math.round(v)) : v.toFixed(1); }
+function renderDesignPanel(message) {
+    const el = document.getElementById('cell-design');
+    const d = designState.data;
+    // Same chevron step bar as the optimizer; only the baseline is built so far, the rest are placeholders.
+    // The second step is Reforest, or Deforest when the cell is already above the optimum forest cover.
+    const above = d ? ((reforestTarget() / 100) * designAreas(d, true).total - designAreas(d, true).forest) < 0 : false;
+    const STEPS = ['Baseline', above ? 'Deforest' : 'Reforest', 'Shelter belts', 'Edit', 'Summary'];
+    const act = designState.step === 'reforest' ? 1 : 0;
+    const head = '<div id="cd-steps" class="yc-steps">' + STEPS.map((n, k) => `<button type="button" class="yc-step${k === act ? ' active' : k < act ? ' done' : ''}" data-step="${k}"${k > 1 ? ' disabled title="Coming next"' : ''}>${n}</button>`).join('') + '</div>';
+    const bindSteps = () => el.querySelectorAll('.yc-step[data-step]').forEach((b) => b.addEventListener('click', () => {
+        const k = Number(b.dataset.step);
+        if (k > 1) return;
+        const want = k === 1 ? 'reforest' : 'baseline';
+        if (want === designState.step) return;
+        designState.step = want;
+        renderDesignLayer();
+        renderDesignPanel();
+        if (want === 'reforest') ensureDesignYield();
+    }));
+    if (!d) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading land cover…')}</div>`; bindSteps(); return; }
+    if (designState.step === 'reforest') { renderReforestPanel(el, head, message); bindSteps(); return; }
+    const a = designAreas(d, designState.wetlandsExcluded);
+    const target = reforestTarget();
+    const needHa = Math.max(0, (target / 100) * a.total - a.forest);
+    const pctOf = (v) => `${Math.round((v / a.total) * 100)}%`;
+    // The swatch is the layer toggle: filled = shown on the map, hollow = hidden.
+    const row = (key, swatch, label, v, tip) => `<div class="cd-row"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch}" aria-label="Show ${key} on the map" aria-pressed="${designState.show[key]}"></button><span class="cd-lab">${label}</span><span class="cd-val">${v.toFixed(1)} ha</span><span class="cd-pct">${pctOf(v)}</span></div>`;
+    const rgb = (c) => `rgb(${c.join(',')})`;
+    const excludedHa = a.water + a.developed + (designState.wetlandsExcluded ? a.wetland : 0);
+    // Small pie of the three classes, beside the list.
+    const slices = [['Forest', a.forest, DESIGN_COLOURS.forest], ['Plantable', a.plantable, DESIGN_COLOURS.plantable], ['Unsuitable', excludedHa, DESIGN_COLOURS.unsuitable]].filter((x) => x[1] > 0);
+    const sum = slices.reduce((t, x) => t + x[1], 0) || 1;
+    let ang = -Math.PI / 2;
+    const R = 40, C = 44;
+    let plantStart = null, plantFrac = 0;
+    const pie = slices.map(([name, v, col]) => {
+        const frac = v / sum, tip = `<title>${name}: ${v.toFixed(1)} ha (${Math.round(frac * 100)}%)</title>`;
+        if (frac >= 0.9999) return `<circle cx="${C}" cy="${C}" r="${R}" fill="rgb(${col.join(',')})">${tip}</circle>`;
+        const a0 = ang, a1 = ang + frac * 2 * Math.PI;
+        ang = a1;
+        if (name === 'Plantable') { plantStart = a0; plantFrac = frac; }
+        const pt = (t) => `${(C + R * Math.cos(t)).toFixed(2)} ${(C + R * Math.sin(t)).toFixed(2)}`;
+        return `<path d="M ${C} ${C} L ${pt(a0)} A ${R} ${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${pt(a1)} Z" fill="rgb(${col.join(',')})" stroke="white" stroke-width="1.5">${tip}</path>`;
+    }).join('');
+    // The area that has to be planted, hatched inside the plantable wedge (capped at what is available).
+    let needWedge = '';
+    if (plantStart !== null && needHa > 0) {
+        const nf = Math.min(plantFrac, needHa / sum);
+        const a0 = plantStart, a1 = plantStart + nf * 2 * Math.PI;
+        const pt = (t) => `${(C + R * Math.cos(t)).toFixed(2)} ${(C + R * Math.sin(t)).toFixed(2)}`;
+        needWedge = `<path d="M ${C} ${C} L ${pt(a0)} A ${R} ${R} 0 ${nf > 0.5 ? 1 : 0} 1 ${pt(a1)} Z" fill="url(#${needHa > a.plantable ? 'cd-hatch-short' : 'cd-hatch'})"><title>${needHa > a.plantable ? `Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(a.plantable)} ha available` : `To plant: ${fmtHa(needHa)} ha of the ${fmtHa(a.plantable)} ha plantable`}</title></path>`;
+    }
+    const defs = '<defs><pattern id="cd-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f4c430"/><rect width="1.3" height="6" fill="#2e6b4f" opacity="0.5"/></pattern><pattern id="cd-hatch-short" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f4c430"/><rect width="1.8" height="6" fill="#d32f2f" opacity="0.85"/></pattern></defs>';
+    el.innerHTML = head
+        + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, plantable and unsuitable share of the cell">${defs}${pie}${needWedge}</svg><div class="cd-table">`
+        + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', a.forest, 'Forest (NLCD classes 41, 42, 43)')
+        + row('plantable', rgb(DESIGN_COLOURS.plantable), 'Plantable', a.plantable, 'Cropland, pasture, grass, shrub and barren land (NLCD classes 31, 52, 71, 81, 82)')
+        + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', excludedHa, 'Land that cannot be reforested: open water, developed land (buildings, roads, urban areas) and wetlands (NLCD classes 11, 12, 21, 22, 23, 24, 90, 95)')
+        + '</div></div>'
+        // Reserved message line: empty normally, so the layout never jumps when the design runs short of land.
+        + `<div class="cd-msg">${needHa > a.plantable ? `<div class="cd-verdict bad">Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(a.plantable)} ha available</div>` : ''}</div>`;
+    el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
+        designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
+        renderDesignLayer();
+        renderDesignPanel();
+    }));
+    bindSteps();
+}
+
+// Step 2: reforest the lowest-yield plantable land until the hectares needed are covered.
+function renderReforestPanel(el, head, message) {
+    const d = designState.data;
+    const a = designAreas(d, true);
+    const target = reforestTarget();
+    if ((target / 100) * a.total - a.forest < 0) { el.innerHTML = head + '<div class="cd-note">This cell is above the optimum forest cover, so it needs deforestation rather than planting. That step is still to come.</div>'; return; }
+    if (!designState.yield) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading NDVI to find the lowest-yield land…')}</div>`; return; }
+    const plant = designState.plant = computePlanting();
+    renderDesignLayer();
+    const pct = (v) => `${Math.round((v / a.total) * 100)}%`;
+    const remaining = Math.max(0, a.plantable - plant.ha);
+    const rgb = (c) => `rgb(${c.join(',')})`;
+    const row = (key, swatch, label, valHtml, tip) => `<div class="cd-row"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch}" aria-label="Show ${label} on the map" aria-pressed="${designState.show[key]}"></button><span class="cd-lab" style="width:104px">${label}</span>${valHtml}</div>`;
+    const num = (v) => `<span class="cd-val">${v.toFixed(1)} ha</span><span class="cd-pct">${pct(v)}</span>`;
+    const grad = `<span class="cd-grad" style="background:linear-gradient(90deg, ${rgb(yieldRampColour(0))}, ${rgb(yieldRampColour(0.5))}, ${rgb(yieldRampColour(1))})"></span><span class="cd-pct" style="width:auto;margin-left:4px">low to high</span>`;
+    // Pie: forest, proposed planting, plantable land left over, unsuitable.
+    const slices = [['Forest', a.forest, DESIGN_COLOURS.forest], ['Proposed planting', plant.ha, DESIGN_COLOURS.planted], ['Plantable left', remaining, DESIGN_COLOURS.plantable], ['Unsuitable', a.water + a.developed + a.wetland, DESIGN_COLOURS.unsuitable]].filter((x) => x[1] > 0);
+    const sum = slices.reduce((t, x) => t + x[1], 0) || 1;
+    let ang = -Math.PI / 2;
+    const R = 40, C = 44, pt = (t) => `${(C + R * Math.cos(t)).toFixed(2)} ${(C + R * Math.sin(t)).toFixed(2)}`;
+    const pie = slices.map(([name, v, col]) => {
+        const f = v / sum, tip = `<title>${name}: ${v.toFixed(1)} ha (${Math.round(f * 100)}%)</title>`;
+        if (f >= 0.9999) return `<circle cx="${C}" cy="${C}" r="${R}" fill="${rgb(col)}">${tip}</circle>`;
+        const a0 = ang, a1 = ang + f * 2 * Math.PI;
+        ang = a1;
+        return `<path d="M ${C} ${C} L ${pt(a0)} A ${R} ${R} 0 ${f > 0.5 ? 1 : 0} 1 ${pt(a1)} Z" fill="${rgb(col)}" stroke="white" stroke-width="1.5">${tip}</path>`;
+    }).join('');
+    const short = plant.needHa > plant.plantableHa + 1e-6;
+    el.innerHTML = head
+        + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, proposed planting, plantable land left and unsuitable land">${pie}</svg><div class="cd-table">`
+        + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', num(a.forest), 'Existing forest')
+        + row('planted', rgb(DESIGN_COLOURS.planted), 'Proposed planting', num(plant.ha), 'Planted on the lowest-yield plantable land first')
+        + row('yield', rgb(yieldRampColour(0.5)), 'Yield', grad, 'Multi-year mean of each year’s peak NDVI, smoothed over about 60 m')
+        + '</div></div>'
+        + `<div class="cd-stats"><div title="Share of the cell’s production from plantable land that is given up by planting these blocks"><span class="info-label">Production given up</span><b>${plant.lostPct.toFixed(1)}</b><span class="info-unit">%</span></div>`
+        + `<div title="What it would cost if the same area were planted evenly across the plantable land"><span class="info-label">If planted evenly</span><b>${plant.evenPct.toFixed(1)}</b><span class="info-unit">%</span></div></div>`
+        + `<div class="cd-msg">${short ? `<div class="cd-verdict bad">Not enough plantable land: ${fmtHa(plant.needHa)} ha needed, ${fmtHa(plant.plantableHa)} ha available</div>` : ''}</div>`;
+    el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
+        designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
+        renderDesignLayer();
+        renderDesignPanel();
+    }));
+}
+
+// While designing a cell, everything outside it is dimmed by the same "Dim outside farm" setting
+// that fades the NDVI outside a selected farm (default 10%).
+const designScrimSource = new VectorSource();
+const designScrimLayer = new VectorLayer({
+    source: designScrimSource,
+    zIndex: OVERLAY_Z_INDEX + 0.1,
+    style: () => new Style({ fill: new Fill({ color: `rgba(0, 0, 0, ${outsideDim})` }) }),
+});
+map.addLayer(designScrimLayer);
+function setDesignScrim(ring) {
+    designScrimSource.clear();
+    if (ring) designScrimSource.addFeature(new Feature(new Polygon([[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ring])));
+}
+
+async function enterCellDesign() {
+    const token = ++designState.token;
+    setDesignScrim(cellState.ring);
+    designState.data = null; designState.step = 'baseline'; designState.yield = null; designState.plant = null;
+    renderDesignLayer();
+    document.getElementById('ndvi-panel').classList.add('design-mode');
+    renderDesignPanel();
+    try {
+        const data = await loadCellLandCover(cellState.ring);
+        if (token !== designState.token) return;
+        designState.data = data;
+        renderDesignLayer();
+        renderDesignPanel();
+        if (cellState.summary) renderCellSummary(cellState.summary.cell, cellState.summary.forest);
+    } catch (e) {
+        console.error('Cell land cover failed:', e);
+        if (token === designState.token) renderDesignPanel(`Could not read land cover: ${e && e.message || e}`);
+    }
+}
+function leaveCellDesign() {
+    designState.token++;
+    setDesignScrim(null);
+    const had = !!designState.data;
+    designState.data = null; designState.step = 'baseline'; designState.yield = null; designState.plant = null;
+    renderDesignLayer();
+    document.getElementById('ndvi-panel').classList.remove('design-mode');
+    if (had && cellState.summary) renderCellSummary(cellState.summary.cell, cellState.summary.forest);
+}
+// The target is an input of the design: keep the read-outs in step with it.
+document.getElementById('reforest-target').addEventListener('input', () => { if (designState.data) renderDesignPanel(); });
+
+document.getElementById('cell-zoom-button').addEventListener('click', () => {
+    if (!cellState.ring) return;
+    cellState.zoomed = true; // drop the yellow wash now we're in the cell
+    cellHighlightLayer.changed();
+    enterCellDesign();
+    // Fill the free space to the right of the panel with the cell, ready for the next step
+    // (the spatial reforestation design for it).
+    const panel = document.getElementById('ndvi-panel').getBoundingClientRect();
+    map.getView().fit(new Polygon([cellState.ring]).getExtent(), {
+        padding: [50, 50, 50, Math.round(Math.min(panel.right + 40, window.innerWidth * 0.55))], maxZoom: 17, duration: 500,
+    });
+});
 
 // ---------------------------------------------------------------------------
 // Init
@@ -2609,11 +3243,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!farmLayer.getVisible()) return undefined;
         return farmSource.forEachFeatureIntersectingExtent(
             [coordinate[0], coordinate[1], coordinate[0], coordinate[1]],
-            (f) => (f.getGeometry().intersectsCoordinate(coordinate) ? f : undefined));
+            (f) => (farmMatchesCrop(f) && f.getGeometry().intersectsCoordinate(coordinate) ? f : undefined));
     };
     map.on('singleclick', (event) => {
         const field = fieldAt(event.coordinate);
         if (field) selectFarmField(field);
+        else if (gridSizeMeters) selectGridCell(event.coordinate);
     });
     map.on('pointermove', (event) => {
         if (event.dragging) return;
@@ -2641,7 +3276,20 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('ndvi-settings-dim-value').textContent = pct;
         outsideDim = pct / 100;
         if (ndviRasterSource) ndviRasterSource.changed();
+        designScrimLayer.changed();
     });
+    // Clicking a slider's value resets it to its default (the markup's value attribute).
+    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value']]) {
+        const slider = document.getElementById(sliderId), valueEl = document.getElementById(valueId);
+        valueEl.classList.add('reset-value');
+        valueEl.title = 'Click to reset to the default';
+        valueEl.addEventListener('click', (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            slider.value = slider.defaultValue;
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    }
     document.getElementById('ndvi-settings-ymin').value = chartConfig.yAxisMin;
     document.getElementById('ndvi-settings-ymax').value = chartConfig.yAxisMax;
     // The settings dialog opens beside the NDVI panel, to its right and level with the
@@ -2685,13 +3333,6 @@ document.addEventListener('DOMContentLoaded', () => {
         chartConfig.yAxisMax = parseFloat(event.target.value);
         if (chartConfig.fixedYAxis) redrawChartVisuals();
     });
-    document.querySelectorAll('input[name="ndvi-color-mode"]').forEach((radio) => {
-        radio.addEventListener('change', (event) => {
-            if (!event.target.checked) return;
-            chartConfig.colorMode = event.target.value;
-            redrawChartVisuals();
-        });
-    });
     document.querySelectorAll('input[name="ndvi-value-mode"]').forEach((radio) => {
         radio.addEventListener('change', (event) => {
             if (!event.target.checked) return;
@@ -2720,6 +3361,58 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderSelectedRaster(currentAnalysis.observations[selectedIndex], currentAnalysis.ndviData);
             }
         });
+    });
+    // Year colour scheme: a dropdown of the ramps plus a strip previewing the chosen one.
+    const rampSelect = document.getElementById('ndvi-settings-year-ramp');
+    // The ramps plus "By NDVI value" (each point coloured by its own NDVI, which used to be
+    // the separate Line color setting).
+    rampSelect.innerHTML = Object.entries(YEAR_RAMPS).map(([key, r]) => `<option value="${key}">${r.label}</option>`).join('')
+        + '<option value="ndvi">By NDVI value</option>';
+    rampSelect.value = chartConfig.colorMode === 'ndvi' ? 'ndvi' : chartConfig.yearRamp;
+    // The native <select> popup is placed by the browser and, near the bottom of the window,
+    // opens clipped so the later options need scrolling. This is a small custom menu in its
+    // place (the select stays as the state holder): it opens upward or downward, wherever all
+    // the options fit.
+    const rampButton = document.createElement('button');
+    rampButton.type = 'button'; rampButton.id = 'ndvi-ramp-button';
+    rampSelect.after(rampButton);
+    rampSelect.hidden = true;
+    const rampMenu = document.createElement('div');
+    rampMenu.id = 'ndvi-ramp-menu'; rampMenu.hidden = true; rampMenu.setAttribute('role', 'listbox');
+    document.body.appendChild(rampMenu);
+    const syncRampButton = () => { rampButton.textContent = rampSelect.options[rampSelect.selectedIndex].text; };
+    const closeRampMenu = () => { rampMenu.hidden = true; };
+    rampButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (!rampMenu.hidden) { closeRampMenu(); return; }
+        rampMenu.innerHTML = [...rampSelect.options].map((o) =>
+            `<div class="ramp-item${o.value === rampSelect.value ? ' sel' : ''}" role="option" data-value="${o.value}">${o.text}</div>`).join('');
+        rampMenu.hidden = false;
+        const b = rampButton.getBoundingClientRect(), mh = rampMenu.offsetHeight;
+        const below = window.innerHeight - b.bottom - 8, above = b.top - 8;
+        rampMenu.style.left = `${b.left}px`;
+        rampMenu.style.minWidth = `${b.width}px`;
+        rampMenu.style.top = `${mh <= below || below >= above ? b.bottom + 2 : b.top - mh - 2}px`;
+    });
+    rampMenu.addEventListener('click', (event) => {
+        const item = event.target.closest('.ramp-item');
+        if (!item) return;
+        rampSelect.value = item.dataset.value;
+        rampSelect.dispatchEvent(new Event('change'));
+        closeRampMenu();
+    });
+    document.addEventListener('click', closeRampMenu);
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeRampMenu(); });
+    syncRampButton();
+    rampSelect.addEventListener('change', syncRampButton);
+    rampSelect.addEventListener('change', () => {
+        if (rampSelect.value === 'ndvi') {
+            chartConfig.colorMode = 'ndvi';
+        } else {
+            chartConfig.colorMode = 'year';
+            chartConfig.yearRamp = rampSelect.value;
+        }
+        applyViewMode(); // redraws the chart and legend with the new colours
     });
     document.querySelectorAll('input[name="ndvi-view-mode"]').forEach((radio) => {
         radio.addEventListener('change', (event) => {
@@ -2837,6 +3530,24 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!visibleYears.has(year)) return; // nothing to highlight if it's toggled off
         setYearHovered(year);
     });
+    // Small pop-up with the date and NDVI value of the hovered time-series point.
+    const ndviPointTip = document.createElement('div');
+    ndviPointTip.id = 'ndvi-point-tip';
+    ndviPointTip.hidden = true;
+    document.body.appendChild(ndviPointTip);
+    document.getElementById('ndvi-panel-body').addEventListener('mouseover', (event) => {
+        const el = event.target.closest('.ndvi-marker, .ndvi-marker-hit');
+        const d = el && currentAnalysis && currentAnalysis.observations[Number(el.dataset.index)];
+        if (!d || !Number.isFinite(d.ndvi)) { ndviPointTip.hidden = true; return; }
+        const r = el.getBoundingClientRect();
+        ndviPointTip.innerHTML = `<b>${d.ndvi.toFixed(3)}</b>${d.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`;
+        ndviPointTip.style.left = `${r.left + r.width / 2}px`;
+        ndviPointTip.style.top = `${r.top}px`;
+        ndviPointTip.hidden = false;
+    });
+    document.getElementById('ndvi-panel-body').addEventListener('mouseout', (event) => {
+        if (event.target.closest('.ndvi-marker, .ndvi-marker-hit')) ndviPointTip.hidden = true;
+    });
     document.getElementById('ndvi-panel-body').addEventListener('mouseout', (event) => {
         const leavingYearEl = event.target.closest('[data-year]');
         if (!leavingYearEl) return;
@@ -2852,8 +3563,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // ---- Chart: yield proxy vs forest cover ------------------------------------------
 // One point per farm field that has a yield proxy: x = forest share (NLCD 2024) of the
 // grid cell the field's centre falls in (BLM survey section, or the 1 km / 2 km grid if
-// one is chosen), y = the field's yield proxy (peak NDVI, or t/ha in that mode).
-const ycState = { points: [], cells: 0, skipped: 0, pending: 0, run: 0 };
+// one is chosen), y = the field's yield proxy (peak NDVI).
+const ycState = { points: [], cells: 0, skipped: 0, pending: 0, run: 0, failedAreas: 0, lastError: '' };
 const ycDialog = document.getElementById('yield-chart-dialog');
 const ycCanvas = document.getElementById('yield-chart-canvas');
 const ycNote = document.getElementById('yield-chart-note');
@@ -2867,10 +3578,33 @@ function pointInRing(x, y, ring) {
     return inside;
 }
 
-async function computeYieldForestPoints(run) {
-    const farms = farmSource.getFeatures().filter((f) => typeof f.get('yieldValue') === 'number');
-    ycState.pending = farmSource.getFeatures().length - farms.length;
-    const size = gridSizeMeters || SECTION_M;
+// ---- Background precomputation ---------------------------------------------------
+// Everything the chart needs is computed in the background once the NDVI cube is in:
+// all farm fields are read, their yield proxies computed, then each field's grid-cell
+// forest cover worked out for every grid choice (BLM sections, 1 km, 2 km). The chart
+// itself only reads these results.
+const precompute = { text: '', promise: null };
+const forestByGrid = {}; // grid size (m) -> { values: Map(farmKey -> forest share | null), failedAreas, lastError, cells }
+
+async function waitForYields() {
+    while (farmSource.getFeatures().some((f) => f.get('yieldValue') === undefined)) {
+        const all = farmSource.getFeatures();
+        precompute.text = `Calculating yield proxies\u2026 ${all.filter((f) => f.get('yieldValue') !== undefined).length} of ${all.length} farms`;
+        await new Promise((r) => setTimeout(r, 300));
+    }
+}
+
+function ringAreaHa(ring, toUtm) {
+    const p = ring.map((c) => toUtm.forward(c));
+    let a = 0;
+    for (let i = 0; i < p.length - 1; i++) a += p[i][0] * p[i + 1][1] - p[i + 1][0] * p[i][1];
+    return Math.abs(a) / 2 / 1e4;
+}
+
+async function ensureFarmForest(size) {
+    const entry = forestByGrid[size] ??= { values: new globalThis.Map(), cellOfFarm: new globalThis.Map(), cellHa: new globalThis.Map(), failedAreas: 0, lastError: '', cells: 0 };
+    const farms = farmSource.getFeatures().filter((f) => typeof f.get('yieldValue') === 'number' && !entry.values.has(farmKey(f)));
+    if (!farms.length) return entry;
     const toUtm = proj4('EPSG:4326', GRID_PROJ_DEF);
     const BIN = 0.2; // degrees: keeps each NLCD request within its 1024 px cap
     const bins = new globalThis.Map();
@@ -2883,124 +3617,525 @@ async function computeYieldForestPoints(run) {
         b.farms.push({ f, lon, lat });
         b.w = Math.min(b.w, lon); b.e = Math.max(b.e, lon); b.s = Math.min(b.s, lat); b.n = Math.max(b.n, lat);
     }
-    const points = [];
-    let cells = 0, skipped = 0, done = 0;
+    const label = size === SECTION_M ? 'BLM section' : `${size / 1000} km`;
+    let done = 0;
     for (const b of bins.values()) {
-        ycNote.textContent = `Reading forest cover… ${done} of ${farms.length} fields`;
-        const cellRings = new globalThis.Map(); // cell key -> ring
-        const cellOf = new globalThis.Map();    // farm -> cell key
-        if (size === SECTION_M) {
-            const pad = 0.02;
-            let rings = [];
-            try { rings = await fetchSurveySections([b.w - pad, b.s - pad, b.e + pad, b.n + pad]); } catch (err) { console.error('Survey sections unavailable:', err); }
-            for (const item of b.farms) {
-                const idx = rings.findIndex((r) => pointInRing(item.lon, item.lat, r));
-                if (idx >= 0) { cellRings.set(idx, rings[idx]); cellOf.set(item, idx); }
-            }
-        } else {
-            for (const item of b.farms) {
-                const [x, y] = toUtm.forward([item.lon, item.lat]);
-                const c = Math.floor(x / size), r = Math.floor(y / size);
-                const key = `${c},${r}`;
-                if (!cellRings.has(key)) {
-                    const ring = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1], [c, r]].map(([cx, cy]) => toUtm.inverse([cx * size, cy * size]));
-                    cellRings.set(key, ring);
+        precompute.text = `Reading forest cover (${label} cells)\u2026 ${done} of ${farms.length} farms`;
+        try {
+            const cellRings = new globalThis.Map(); // cell key -> ring
+            const cellOf = new globalThis.Map();    // farm item -> cell key
+            if (size === SECTION_M) {
+                const pad = 0.02;
+                const rings = await fetchSurveySections([b.w - pad, b.s - pad, b.e + pad, b.n + pad]);
+                for (const item of b.farms) {
+                    const idx = rings.findIndex((r) => pointInRing(item.lon, item.lat, r));
+                    if (idx >= 0) { cellRings.set(idx, rings[idx]); cellOf.set(item, idx); }
                 }
-                cellOf.set(item, key);
+            } else {
+                for (const item of b.farms) {
+                    const [x, y] = toUtm.forward([item.lon, item.lat]);
+                    const c = Math.floor(x / size), r = Math.floor(y / size);
+                    const key = `${c},${r}`;
+                    if (!cellRings.has(key)) {
+                        cellRings.set(key, [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1], [c, r]].map(([cx, cy]) => toUtm.inverse([cx * size, cy * size])));
+                    }
+                    cellOf.set(item, key);
+                }
             }
-        }
-        if (run !== ycState.run) return;
-        const keys = [...cellRings.keys()];
-        let fractions = [];
-        if (keys.length) fractions = await forestFractionsForCells(keys.map((k) => cellRings.get(k)), () => run === ycState.run);
-        if (!fractions || run !== ycState.run) return;
-        const frac = new globalThis.Map(keys.map((k, i) => [k, fractions[i]]));
-        cells += keys.length;
-        for (const item of b.farms) {
-            const v = frac.get(cellOf.get(item));
-            if (v === undefined || v === null) { skipped++; continue; }
-            points.push({ forest: v, ndvi: item.f.get('yieldValue'), name: item.f.get('FARM_NAME') });
+            const keys = [...cellRings.keys()];
+            const fractions = keys.length ? await forestFractionsForCells(keys.map((k) => cellRings.get(k))) : [];
+            const frac = new globalThis.Map(keys.map((k, i) => [k, fractions[i]]));
+            entry.cells += keys.length;
+            for (const item of b.farms) {
+                const v = frac.get(cellOf.get(item));
+                entry.values.set(farmKey(item.f), v === undefined ? null : v);
+                const ck = cellOf.get(item);
+                if (ck !== undefined) { // remember which grid cell (and how big) each farm sits in, for the production chart
+                    const ring = cellRings.get(ck);
+                    const gid = size === SECTION_M ? String(ring.id || ring[0].join(',')) : ck;
+                    entry.cellOfFarm.set(farmKey(item.f), gid);
+                    if (!entry.cellHa.has(gid)) entry.cellHa.set(gid, size === SECTION_M ? ringAreaHa(ring, toUtm) : size * size / 1e4);
+                }
+            }
+        } catch (err) {
+            console.error('Forest cover precompute: area failed', err);
+            entry.failedAreas++; entry.lastError = String(err && err.message || err);
+            // not stored, so a later call retries these fields
         }
         done += b.farms.length;
-        Object.assign(ycState, { points: points.slice(), cells, skipped });
-        drawYieldChart();
     }
-    Object.assign(ycState, { points, cells, skipped });
+    return entry;
 }
 
-function drawYieldChart() {
+// Whole pipeline, run once per session (restarted if it failed or sign-out cleared the fields).
+function precomputeAll() {
+    if (!precompute.promise) {
+        precompute.promise = (async () => {
+            precompute.text = 'Loading all farms\u2026';
+            await loadAllFarms();
+            await computeYieldForLoadedFields(null);
+            await waitForYields();
+            // Yields are ready: the chart can open now; it shows its progress while forest cover finishes.
+            document.getElementById('yield-chart-button').disabled = false;
+            for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
+            precompute.text = '';
+        })().catch((e) => { precompute.promise = null; precompute.text = ''; throw e; });
+    }
+    return precompute.promise;
+}
+
+// Indicative conversion of the yield proxy (peak NDVI) to tonnes per hectare: a straight line
+// from NDVI 0.60 = 1 t/ha to NDVI 0.95 = 5 t/ha. Not calibrated; replace with ground data later.
+const TONNES_NDVI_RANGE = [0.6, 0.95];
+function tonnesPerHa(ndvi) {
+    const [a, b] = TONNES_NDVI_RANGE;
+    return 1 + 4 * (ndvi - a) / (b - a);
+}
+
+function yieldForestPoints(size) {
+    const entry = forestByGrid[size];
+    const points = [];
+    let skipped = 0;
+    for (const f of farmSource.getFeatures()) {
+        if (!farmMatchesCrop(f)) continue;
+        const v = f.get('yieldValue');
+        if (typeof v !== 'number') continue;
+        const forest = entry && entry.values.get(farmKey(f));
+        if (forest === undefined || forest === null) { skipped++; continue; }
+        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: f.get('FARM_NAME'), id: f.get('FIELD_ID'), feature: f, features: [f] });
+    }
+    Object.assign(ycState, {
+        points, skipped, cells: entry ? new Set(points.map((p) => entry.cellOfFarm.get(farmKey(p.feature)))).size : 0,
+        failedAreas: entry ? entry.failedAreas : 0, lastError: entry ? entry.lastError : '',
+    });
+}
+
+// Total-production view: one point per grid cell. Production index = the cell's mean yield proxy
+// converted to t/ha, x 100 ha/km2 x the non-forest share. Unit: t/km2 (cell size cancels out).
+function productionPoints(size) {
+    const entry = forestByGrid[size];
+    const groups = new globalThis.Map();
+    for (const f of farmSource.getFeatures()) {
+        if (!farmMatchesCrop(f)) continue;
+        const v = f.get('yieldValue');
+        if (typeof v !== 'number' || !entry) continue;
+        const forest = entry.values.get(farmKey(f)), gid = entry.cellOfFarm.get(farmKey(f));
+        if (typeof forest !== 'number' || gid === undefined) continue;
+        const g = groups.get(gid) || { gid, forest, ha: entry.cellHa.get(gid), sumW: 0, sumWV: 0, features: [] };
+        const w = Number(f.get('ACRES')) > 0 ? Number(f.get('ACRES')) : 1;
+        g.sumW += w; g.sumWV += w * v; g.features.push(f);
+        groups.set(gid, g);
+    }
+    // Tonnes per km2 (1 km2 = 100 ha), so cells of different size (BLM sections are about 2.6 km2)
+    // are directly comparable: mean yield (t/ha) x 100 x non-forest share.
+    ycState.points = [...groups.values()].map((g) => ({
+        forest: g.forest, ndvi: g.sumWV / g.sumW, value: tonnesPerHa(g.sumWV / g.sumW) * 100 * (1 - g.forest),
+        name: `Cell ${String(g.gid).slice(-5)}`, id: `${g.features.length} farm${g.features.length === 1 ? '' : 's'}`,
+        feature: g.features[0], features: g.features,
+    }));
+    ycState.skipped = 0; ycState.cells = groups.size;
+}
+function refreshYieldChartPoints() {
+    const size = gridSizeMeters || SECTION_M;
+    if (ycState.mode === 'yield') yieldForestPoints(size); else productionPoints(size); // the optimum view fades out the production points
+    if (ycState.mode === 'optimum') ycState.hit = [];
+}
+
+// Transition between the production scatter and the optimum view: first the points fade away,
+// then the axes and trend line cross-fade into the idealised curve (and the reverse going back).
+let ycAnim = null;
+function ycTransition(toOptimum) {
+    if (ycAnim) ycAnim.cancelled = true;
+    const anim = ycAnim = { cancelled: false };
+    ycState.hit = []; ycState.hover = null; ycTip.hidden = true;
+    drawYieldChart(); // updates the title, buttons and note (frames are drawn below)
+    const A = document.createElement('canvas'), B = document.createElement('canvas');
+    const t0 = performance.now(), dur = 500, split = 0.4;
+    const frame = (now) => {
+        if (anim.cancelled) return;
+        const p = Math.min(1, (now - t0) / dur);
+        const q = toOptimum ? p : 1 - p; // 0 = scatter, 1 = optimum view
+        const pointAlpha = 1 - Math.min(1, q / split);
+        const optAlpha = q < split ? 0 : (q - split) / (1 - split);
+        drawPointsChart(A, pointAlpha);
+        drawOptimumChart(B);
+        const ctx = ycCanvas.getContext('2d');
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ycCanvas.width = A.width; ycCanvas.height = A.height;
+        ctx.globalAlpha = 1 - optAlpha; ctx.drawImage(A, 0, 0);
+        ctx.globalAlpha = optAlpha; ctx.drawImage(B, 0, 0);
+        ctx.globalAlpha = 1;
+        if (p < 1) requestAnimationFrame(frame);
+        else { ycAnim = null; drawYieldChart(); }
+    };
+    requestAnimationFrame(frame);
+}
+
+// Third step: an idealised total-production curve (illustrative data, NE USA wheat) with its
+// optimum natural vegetation cover marked. The real workflow will derive this from the fitted data.
+// The optimum is whatever the Optimum box in the optimizer dialog says.
+function optimumPct() { return Math.min(95, Math.max(5, reforestTarget())); }
+function idealProduction(x) { // relative production (0-100) at x % natural vegetation
+    const o = optimumPct();
+    if (x <= o) return 40 + 60 * (1 - ((o - x) / o) ** 2);
+    return 100 * (1 - ((x - o) / (100 - o)) ** 1.6);
+}
+function drawOptimumChart(cv = ycCanvas) {
     const dpr = window.devicePixelRatio || 1;
     const cssW = ycCanvas.clientWidth, cssH = ycCanvas.clientHeight;
-    ycCanvas.width = cssW * dpr; ycCanvas.height = cssH * dpr;
-    const ctx = ycCanvas.getContext('2d');
+    cv.width = cssW * dpr; cv.height = cssH * dpr;
+    const ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    const L = 56, R = 16, T = 12, B = 44;
-    const tonnes = yieldState.tonnes;
-    const pts = ycState.points.map((p) => ({ ...p, y: tonnes ? yieldToTonnes(p.ndvi) : p.ndvi, x: p.forest * 100 }));
-    let y0 = tonnes ? 1 : 0, y1 = tonnes ? 5 : 1;
-    if (!tonnes && pts.length) {
-        const ys = pts.map((p) => p.y);
-        y0 = Math.max(0, Math.floor((Math.min(...ys) - 0.02) * 20) / 20);
-        y1 = Math.min(1, Math.ceil((Math.max(...ys) + 0.02) * 20) / 20);
-        if (y1 - y0 < 0.1) y1 = y0 + 0.1;
-    }
+    if (cv === ycCanvas) ycState.hit = [];
+    const OPTIMUM_PCT = optimumPct();
+    const L = 54, R = 18, T = 12, B = 46;
     const px = (x) => L + (x / 100) * (cssW - L - R);
-    const py = (y) => T + (1 - (y - y0) / (y1 - y0)) * (cssH - T - B);
-    ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    const py = (y) => T + (1 - y / 125) * (cssH - T - B);
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = '#666'; ctx.strokeStyle = '#e6e6e6'; ctx.lineWidth = 1;
     for (let x = 0; x <= 100; x += 20) {
         ctx.beginPath(); ctx.moveTo(px(x), T); ctx.lineTo(px(x), cssH - B); ctx.stroke();
         ctx.textAlign = 'center'; ctx.fillText(`${x}%`, px(x), cssH - B + 15);
     }
-    const step = tonnes ? 1 : (y1 - y0 > 0.5 ? 0.1 : 0.05);
-    for (let y = Math.ceil(y0 / step - 1e-9) * step; y <= y1 + 1e-9; y += step) {
+    for (let y = 0; y <= 100; y += 25) {
         ctx.beginPath(); ctx.moveTo(L, py(y)); ctx.lineTo(cssW - R, py(y)); ctx.stroke();
-        ctx.textAlign = 'right'; ctx.fillText(tonnes ? y.toFixed(0) : y.toFixed(2), L - 6, py(y) + 4);
+        ctx.textAlign = 'right'; ctx.fillText(String(y), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText('Forest cover of the grid cell (NLCD 2024)', L + (cssW - L - R) / 2, cssH - 8);
-    ctx.save(); ctx.translate(13, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
-    ctx.fillText(tonnes ? 'Yield (t/ha, indicative)' : 'Yield proxy (peak NDVI)', 0, 0); ctx.restore();
+    ctx.fillText('Natural vegetation cover (%), NLCD 2024', L + (cssW - L - R) / 2, cssH - 5);
+    ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.fillText('Total production (relative)', 0, 0); ctx.restore();
+    // Zones either side of the optimum, in the same colours as the reforestation layer on the map:
+    // left = reforest (green), right = deforest (orange).
+    const GREEN = '#2e6b4f';
+    const zx = px(OPTIMUM_PCT), zt = py(125), zb = py(0);
+    ctx.fillStyle = 'rgba(35, 139, 69, 0.10)'; ctx.fillRect(px(0), zt, zx - px(0), zb - zt);
+    ctx.fillStyle = 'rgba(217, 72, 1, 0.09)'; ctx.fillRect(zx, zt, px(100) - zx, zb - zt);
+    ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'center';
+    if (zx - px(0) > 70) { ctx.fillStyle = '#1e7a3c'; ctx.fillText('Reforest', (px(0) + zx) / 2, zb - 7); }
+    if (px(100) - zx > 80) { ctx.fillStyle = '#b8470f'; ctx.fillText('Deforest', (zx + px(100)) / 2, zb - 7); }
+    ctx.strokeStyle = GREEN; ctx.lineWidth = 1.75; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let x = 0; x <= 100; x += 1) { const X = px(x), Y = py(idealProduction(x)); if (x === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
+    ctx.stroke();
+    // The optimum: a faint dotted guide down to the axis, a ringed marker on the peak, and a small pill label above it.
+    const ox = px(OPTIMUM_PCT), oy = py(100);
+    ctx.strokeStyle = 'rgba(46, 107, 79, 0.45)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, cssH - B); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'white'; ctx.strokeStyle = GREEN; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ox, oy, ycState.optDrag ? 4.5 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Plain, muted label (no pill) so it doesn't compete with the curve.
+    ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
+    const text = `Optimum ${OPTIMUM_PCT}%`, tw = ctx.measureText(text).width;
+    const lx = Math.min(Math.max(ox, L + tw / 2), cssW - R - tw / 2);
+    ctx.fillStyle = '#4d7a63'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(text, lx, oy - 10);
+    if (cv === ycCanvas) ycState.optHandle = { x: ox, y: oy, L, w: cssW - L - R };
+    ctx.textBaseline = 'alphabetic';
+    if (cv !== ycCanvas) return;
+    ycNote.textContent = `Idealised curve for NE USA wheat (illustrative data)`;
+    ycNote.title = 'Illustrative only: in the workflow this optimum is derived from the fitted total production vs natural vegetation cover data. The optimum is the value in the Optimum box.';
+}
+
+function drawYieldChart() {
+    const opt = ycState.mode === 'optimum';
+    document.getElementById('yield-chart-crop-name').textContent = farmCropFilter || 'All crops';
+    document.getElementById('yield-chart-opt').style.visibility = opt ? 'visible' : 'hidden'; // a modelling input, only relevant on the optimum step (hidden, not removed, so the layout doesn't shift)
+    const order = ['yield', 'production', 'optimum'], cur = order.indexOf(ycState.mode);
+    document.querySelectorAll('#yield-chart-steps .yc-step').forEach((b) => {
+        const k = order.indexOf(b.dataset.mode);
+        b.classList.toggle('active', k === cur);
+        b.classList.toggle('done', k < cur);
+    });
+    document.querySelectorAll('#yield-chart-steps .yc-link').forEach((l, k) => l.classList.toggle('done', k < cur)); // link k joins step k and k+1
+    if (ycAnim) return; // the transition draws its own frames
+    if (opt) drawOptimumChart(); else drawPointsChart(ycCanvas, 1);
+}
+
+// Yield-vs-forest or total-production scatter (also the first half of the transition to the optimum view).
+function drawPointsChart(cv, pointAlpha) {
+    const prod = ycState.mode !== 'yield';
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = ycCanvas.clientWidth, cssH = ycCanvas.clientHeight;
+    cv.width = cssW * dpr; cv.height = cssH * dpr;
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    const L = 54, R = 18, T = 10, B = 46;
+    const pts = ycState.points.map((p) => ({ ...p, y: p.value, x: p.forest * 100 }));
+    const niceStep = (raw) => { const mag = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((k) => k * mag).find((s) => s >= raw - 1e-12); };
+    let y0 = 0, y1 = 1, step = 0.2;
+    if (pts.length) {
+        const ys = pts.map((p) => p.y), lo = Math.min(...ys), hi = Math.max(...ys);
+        if (prod) { step = niceStep(hi / 4 || 1); y1 = Math.ceil(hi / step) * step || step; }
+        else {
+            const span = Math.max(hi - lo, 0.4);
+            step = niceStep(span / 4);
+            y0 = Math.max(0, Math.floor((lo - span * 0.1) / step) * step);
+            y1 = Math.ceil((hi + span * 0.1) / step) * step;
+        }
+    }
+    const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+    const px = (x) => L + (x / 100) * (cssW - L - R);
+    const py = (y) => T + (1 - (y - y0) / (y1 - y0)) * (cssH - T - B);
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = '#666'; ctx.strokeStyle = '#e6e6e6'; ctx.lineWidth = 1;
+    for (let x = 0; x <= 100; x += 20) {
+        ctx.beginPath(); ctx.moveTo(px(x), T); ctx.lineTo(px(x), cssH - B); ctx.stroke();
+        ctx.textAlign = 'center'; ctx.fillText(`${x}%`, px(x), cssH - B + 15);
+    }
+    for (let y = Math.ceil(y0 / step - 1e-9) * step; y <= y1 + 1e-9; y += step) {
+        ctx.beginPath(); ctx.moveTo(L, py(y)); ctx.lineTo(cssW - R, py(y)); ctx.stroke();
+        ctx.textAlign = 'right'; ctx.fillText(y.toFixed(decimals), L - 6, py(y) + 4);
+    }
+    ctx.fillStyle = '#333'; ctx.textAlign = 'center';
+    ctx.fillText('Natural vegetation cover (%), NLCD 2024', L + (cssW - L - R) / 2, cssH - 5);
+    ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.fillText(prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
     ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
-    for (const p of pts) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 3.5, 0, Math.PI * 2); ctx.fill(); }
+    const hit = pts.map((p) => ({ cx: px(p.x), cy: py(p.y), p }));
+    if (cv === ycCanvas) ycState.hit = hit;
+    ctx.save(); ctx.globalAlpha = pointAlpha;
+    for (const p of pts) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 3, 0, Math.PI * 2); ctx.fill(); }
+    const sel = selectedFarmFeature && ycState.hit.find((h) => h.p.features.includes(selectedFarmFeature));
+    if (sel && (!ycState.hover || ycState.hover !== sel.p)) {
+        ctx.fillStyle = '#d9541e'; ctx.strokeStyle = 'white'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(sel.cx, sel.cy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (ycState.hover) {
+        const hv = ycState.hit.find((h) => h.p === ycState.hover);
+        if (hv) {
+            ctx.fillStyle = '#d9541e'; ctx.strokeStyle = 'white'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(hv.cx, hv.cy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+    }
+    ctx.restore();
     // Least-squares trend line and r.
-    let stats = '';
     if (pts.length >= 3) {
         const n = pts.length, mx = pts.reduce((a, p) => a + p.x, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
         let sxx = 0, sxy = 0, syy = 0;
         for (const p of pts) { sxx += (p.x - mx) ** 2; sxy += (p.x - mx) * (p.y - my); syy += (p.y - my) ** 2; }
         if (sxx > 0 && syy > 0) {
-            const slope = sxy / sxx, icpt = my - slope * mx, r = sxy / Math.sqrt(sxx * syy);
+            const slope = sxy / sxx, icpt = my - slope * mx;
             const xa = Math.min(...pts.map((p) => p.x)), xb = Math.max(...pts.map((p) => p.x));
             ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 2;
             ctx.beginPath(); ctx.moveTo(px(xa), py(slope * xa + icpt)); ctx.lineTo(px(xb), py(slope * xb + icpt)); ctx.stroke();
-            stats = ` · trend line r = ${r.toFixed(2)} (R² ${(r * r).toFixed(2)})`;
         }
     }
+    if (cv !== ycCanvas) return;
     const label = gridSizeMeters === 1000 ? '1 km' : gridSizeMeters === 2000 ? '2 km' : 'BLM section';
-    ycNote.textContent = `${pts.length} fields in ${ycState.cells} ${label} cells` + stats
-        + (ycState.skipped ? ` · ${ycState.skipped} skipped (no cell or land-cover data)` : '')
-        + (ycState.pending ? ` · ${ycState.pending} loaded fields have no yield yet` : '');
+    const allLoaded = filteredFarms();
+    const outsideN = allLoaded.filter((f) => f.get('yieldOutside')).length;
+    const loaded = allLoaded.filter((f) => !f.get('yieldOutside')); // farms with NDVI pixels under them
+    const noYield = loaded.filter((f) => f.get('yieldValue') === null).length;
+    ycNote.textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} / ${totalFarmsInFile || loaded.length} farms in the NDVI cube \u00b7 ${ycState.cells} grid cells`
+        + (ycState.failedAreas ? ' \u00b7 some areas failed' : '');
+    // Detail stays out of the way, in the tooltip.
+    ycNote.title = [
+        `${label} cells`,
+        totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
+        prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
+        'Yield t/ha is indicative: peak NDVI 0.60 = 1 t/ha, 0.95 = 5 t/ha (not calibrated).',
+        noYield ? `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)` : '',
+        outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
+        ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
+        ycState.failedAreas ? `${ycState.failedAreas} area(s) failed: ${ycState.lastError}` : '',
+        ycState.pending ? `${ycState.pending} loaded farms have no yield yet` : '',
+    ].filter(Boolean).join('\n');
+}
+
+// Crop filter selector (left panel): lists the main crop types found in the loaded fields.
+function fillYieldChartCrops() {
+    const sel = document.getElementById('farm-crop-filter');
+    const crops = [...new Set(farmSource.getFeatures().map(farmMainCrop).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b));
+    sel.innerHTML = '<option value="">All crops</option>' + crops.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    sel.value = crops.includes(farmCropFilter) ? farmCropFilter : '';
+}
+{
+    let t = null;
+    farmSource.on('addfeature', () => { clearTimeout(t); t = setTimeout(fillYieldChartCrops, 200); });
+    document.getElementById('farm-crop-filter').addEventListener('change', (e) => {
+        farmCropFilter = e.target.value;
+        if (selectedFarmFeature && !farmMatchesCrop(selectedFarmFeature)) clearSelection();
+        updateYieldDomain();
+        farmLayer.changed();
+        if (!ycDialog.hidden) {
+            refreshYieldChartPoints();
+            ycState.hover = null;
+            drawYieldChart();
+        }
+    });
 }
 
 async function openYieldChart() {
     ycDialog.hidden = false;
+    ycDialog.classList.add('loading'); // just the progress text until the data is ready
+    ycState.mode = 'yield';
+    fillYieldChartCrops();
     const run = ++ycState.run;
-    ycState.points = []; ycState.cells = 0; ycState.skipped = 0;
+    ycState.points = []; ycState.cells = 0; ycState.skipped = 0; ycState.failedAreas = 0; ycState.lastError = '';
     drawYieldChart();
-    ycNote.textContent = 'Preparing…';
+    // Normally everything is already computed; if the background work is still going,
+    // show its progress and fill the chart in when it finishes.
+    ycNote.textContent = precompute.text || 'Preparing\u2026';
+    const ticker = setInterval(() => { if (precompute.text && run === ycState.run) ycNote.textContent = precompute.text; }, 300);
     try {
-        await computeYieldForLoadedFields(null); // make sure every loaded field has its yield
+        await precomputeAll();
+        const size = gridSizeMeters || SECTION_M;
+        await ensureFarmForest(size); // no-op once precomputed; retries any area that failed
         if (run !== ycState.run) return;
-        await computeYieldForestPoints(run);
-        if (run === ycState.run) drawYieldChart();
+        fillYieldChartCrops();
+        refreshYieldChartPoints();
+        ycState.pending = filteredFarms().filter((f) => f.get('yieldValue') === undefined).length;
+        ycDialog.classList.remove('loading');
+        drawYieldChart();
     } catch (e) {
         console.error('Yield chart failed:', e);
-        if (run === ycState.run) ycNote.textContent = 'Could not build the chart (the land-cover or survey service did not respond)';
+        if (run === ycState.run) ycNote.textContent = `Could not build the chart: ${e && e.message || e}`;
+    } finally {
+        clearInterval(ticker);
     }
 }
-document.getElementById('yield-chart-button').addEventListener('click', openYieldChart);
+const ycTip = document.getElementById('yield-chart-tip');
+function ycPointAt(event) {
+    const rect = ycCanvas.getBoundingClientRect();
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    let best = null, bestD = 8; // px
+    for (const h of ycState.hit || []) {
+        const d = Math.hypot(h.cx - x, h.cy - y);
+        if (d <= bestD) { best = h; bestD = d; }
+    }
+    return best;
+}
+// Highlight one chart point (h = a hit from ycState.hit, or null) and show its tooltip.
+function ycApplyHover(h, showTip = true) {
+    const prev = ycState.hover;
+    ycState.hover = h ? h.p : null;
+    ycCanvas.style.cursor = h && showTip ? 'pointer' : '';
+    if (h && showTip) {
+        const { name, id, value, forest } = h.p;
+        const val = ycState.mode === 'production' ? `${Math.round(value)} t/km\u00b2` : `${value.toFixed(2)} t/ha`;
+        // Title largest; the ID line and the value line share one smaller size (muted vs normal colour).
+        ycTip.innerHTML = `<div style="font-size:13px">${escapeHtml(String(name || 'Unnamed farm'))}</div>`
+            + (id ? `<div style="font-weight:400;font-size:11px;color:#888;margin-top:3px">${escapeHtml(String(id))}</div>` : '')
+            + `<div style="font-weight:400;font-size:11px;color:#444;margin-top:6px">${val} \u00b7 ${Math.round(forest * 100)}% veg.</div>`;
+        const rect = ycCanvas.getBoundingClientRect(), card = ycCanvas.parentElement.getBoundingClientRect();
+        ycTip.hidden = false;
+        // Sit above the point when there's room (never over the step buttons), else below; stay inside the card.
+        const tw = ycTip.offsetWidth, th = ycTip.offsetHeight, gap = 10;
+        const px = rect.left - card.left + h.cx, py = rect.top - card.top + h.cy;
+        const minTop = ycCanvas.offsetTop + 2;
+        let top = py - th - gap;
+        if (top < minTop) top = py + gap;
+        const left = Math.max(6, Math.min(px - tw / 2, card.width - tw - 6));
+        ycTip.style.left = `${left}px`;
+        ycTip.style.top = `${top}px`;
+    } else {
+        ycTip.hidden = true;
+    }
+    if ((h && h.p) !== prev) drawYieldChart();
+}
+ycCanvas.addEventListener('mousemove', (event) => ycApplyHover(ycPointAt(event)));
+ycCanvas.addEventListener('mouseleave', () => {
+    ycTip.hidden = true;
+    if (ycState.hover) { ycState.hover = null; drawYieldChart(); }
+});
+// Clicking a point zooms the map to that field and opens it (the chart stays open, off to the side).
+ycCanvas.addEventListener('click', (event) => {
+    const h = ycPointAt(event);
+    if (!h) return;
+    selectFarmField(h.p.feature); // open the field's panel first, so its width is known
+    // Centre the field in the free space between the panel's right edge and the right edge of the map.
+    const panel = document.getElementById('ndvi-panel').getBoundingClientRect();
+    map.getView().fit(h.p.feature.getGeometry().getExtent(), {
+        padding: [50, 50, 50, Math.round(Math.min(panel.right + 40, window.innerWidth * 0.55))], maxZoom: 17, duration: 500,
+    });
+});
+// Drag the optimum marker along the curve to set the optimum natural vegetation cover.
+function ycOptPos(event) {
+    const rect = ycCanvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+function ycOverOptHandle(event) {
+    const hd = ycState.optHandle;
+    if (ycState.mode !== 'optimum' || !hd) return false;
+    const m = ycOptPos(event);
+    return Math.hypot(m.x - hd.x, m.y - hd.y) <= 11 || (Math.abs(m.x - hd.x) <= 9 && m.y > hd.y && m.y < ycCanvas.clientHeight - 46);
+}
+let ycOptRaf = 0;
+function ycSetOptimumFromEvent(event) {
+    const hd = ycState.optHandle;
+    const pct = Math.round(Math.min(95, Math.max(5, ((ycOptPos(event).x - hd.L) / hd.w) * 100)));
+    const input = document.getElementById('reforest-target');
+    if (String(pct) === input.value) return;
+    input.value = pct;
+    if (ycOptRaf) return;
+    ycOptRaf = requestAnimationFrame(() => { ycOptRaf = 0; input.dispatchEvent(new Event('input')); });
+}
+ycCanvas.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !ycOverOptHandle(event)) return;
+    event.preventDefault();
+    ycState.optDrag = true;
+    ycCanvas.style.cursor = 'grabbing';
+    ycSetOptimumFromEvent(event);
+    const move = (e) => ycSetOptimumFromEvent(e);
+    const up = () => {
+        ycState.optDrag = false;
+        window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+        ycCanvas.style.cursor = '';
+        drawYieldChart();
+    };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+});
+ycCanvas.addEventListener('mousemove', (event) => {
+    if (ycState.optDrag) return;
+    if (ycState.mode === 'optimum') ycCanvas.style.cursor = ycOverOptHandle(event) ? 'grab' : '';
+});
+const ycButton = document.getElementById('yield-chart-button');
+// The button toggles the optimizer on and off; it looks pressed while the dialog is open.
+ycButton.addEventListener('click', () => {
+    if (!ycDialog.hidden) { ycDialog.hidden = true; ycState.run++; } else openYieldChart();
+});
+new MutationObserver(() => ycButton.classList.toggle('on', !ycDialog.hidden)).observe(ycDialog, { attributes: true, attributeFilter: ['hidden'] });
+// Step bar: 1 yield (t/ha), 2 total production (t/km2), 3 optimum natural vegetation cover.
+document.getElementById('yield-chart-steps').addEventListener('click', (e) => {
+    const b = e.target.closest('.yc-step');
+    if (!b || b.dataset.mode === ycState.mode) return;
+    if (ycAnim) { ycAnim.cancelled = true; ycAnim = null; }
+    const to = b.dataset.mode;
+    ycState.mode = to;
+    ycState.hover = null; ycTip.hidden = true;
+    refreshYieldChartPoints();
+    drawYieldChart(); // switch instantly, no fade between the points and the optimum curve
+});
 document.getElementById('yield-chart-close').addEventListener('click', () => { ycDialog.hidden = true; ycState.run++; });
 ycDialog.addEventListener('click', (e) => { if (e.target === ycDialog) { ycDialog.hidden = true; ycState.run++; } });
 window.addEventListener('resize', () => { if (!ycDialog.hidden) drawYieldChart(); });
+
+// Hovering a farm boundary on the map highlights its point in the chart (when it is open).
+map.on('pointermove', (event) => {
+    if (event.dragging || ycDialog.hidden || !ycState.hit) return;
+    const feature = map.forEachFeatureAtPixel(event.pixel, (f) => f, { layerFilter: (l) => l === farmLayer });
+    ycApplyHover(feature ? ycState.hit.find((h) => h.p.features.includes(feature)) || null : null, false); // highlight only, no label
+});
+map.getViewport().addEventListener('mouseout', () => { if (!ycDialog.hidden && ycState.hover) ycApplyHover(null); });
+
+// Small summary tooltip when hovering a farm boundary on the map.
+const farmTip = document.getElementById('farm-hover-tip');
+map.on('pointermove', (event) => {
+    if (event.dragging) { farmTip.hidden = true; return; }
+    const feature = map.forEachFeatureAtPixel(event.pixel, (f) => f, { layerFilter: (l) => l === farmLayer });
+    map.getTargetElement().style.cursor = feature ? 'pointer' : '';
+    if (!feature) { farmTip.hidden = true; return; }
+    const crop = feature.get('CROP');
+    farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(feature.get('FARM_NAME') || 'Farm'))}</div>`
+        + (crop ? `<div class="tip-sub">${escapeHtml(String(crop))}</div>` : '')
+        + '<div class="hint">Click to open</div>';
+    farmTip.style.left = `${event.originalEvent.clientX + 14}px`;
+    farmTip.style.top = `${event.originalEvent.clientY + 14}px`;
+    farmTip.hidden = false;
+});
+map.getViewport().addEventListener('mouseout', () => { farmTip.hidden = true; });
