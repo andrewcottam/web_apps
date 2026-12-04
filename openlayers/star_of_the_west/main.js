@@ -1,5 +1,5 @@
 import { Map, View } from 'ol';
-import { useGeographic, transform, transformExtent } from 'ol/proj';
+import { useGeographic, transformExtent } from 'ol/proj';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -10,6 +10,7 @@ import { Fill, Stroke, Style, Text } from 'ol/style';
 import Feature from 'ol/Feature';
 import LineString from 'ol/geom/LineString';
 import Polygon from 'ol/geom/Polygon';
+import Point from 'ol/geom/Point';
 import { apply } from 'ol-mapbox-style';
 import proj4 from 'proj4';
 import { register as registerProj4 } from 'ol/proj/proj4';
@@ -90,15 +91,28 @@ const OVERLAY_Z_INDEX = 10;
 
 // Layer the selected field is highlighted on.
 const drawSource = new VectorSource();
+// Selected-field highlight. With no NDVI date on the map it is an outline with a faint
+// fill. While an NDVI date is showing it is outline-only (so the values inside stay
+// visible) and the NDVI OUTSIDE the field is made more transparent (see outsideDim), which
+// is what tells you which field the NDVI belongs to.
+const SELECTED_OUTLINE = [new Style({ stroke: new Stroke({ color: '#ffffff', width: 2 }) })];
+const SELECTED_OUTLINE_THIN = [new Style({ stroke: new Stroke({ color: '#ffffff', width: 1 }) })]; // while NDVI shows
+const SELECTED_FILL = new Style({ fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }) });
+// How much more transparent the NDVI image is outside the selected field (0-1); set by the
+// "Dim outside field" slider. Applied inside the NDVI layer only, never to the basemap.
+let outsideDim = 0.1;
+// Selected field's rings in the cube's CRS, for cutting the dim out of the NDVI canvas.
+function fieldRingsInCrs(feature, crs) {
+    if (!feature) return null;
+    const geom = feature.getGeometry().clone();
+    geom.transform(Math.abs(geom.getExtent()[0]) > 360 ? 'EPSG:3857' : 'EPSG:4326', crs);
+    const polys = geom.getType() === 'MultiPolygon' ? geom.getCoordinates() : [geom.getCoordinates()];
+    return polys.map((p) => p[0]);
+}
 const drawLayer = new VectorLayer({
     source: drawSource,
     zIndex: OVERLAY_Z_INDEX + 1,
-    // Same drawn-polygon colors as openlayers/verify's draw-source layer
-    // (App.tsx) — red fill and red outline.
-    style: new Style({
-        fill: new Fill({ color: 'rgba(255, 0, 0, 0.3)' }),
-        stroke: new Stroke({ color: '#ff0000', width: 2 }),
-    }),
+    style: () => (currentRaster ? SELECTED_OUTLINE_THIN : [SELECTED_FILL, ...SELECTED_OUTLINE]),
 });
 
 // NDVI raster overlay for whichever date is clicked in the chart — no source yet,
@@ -107,26 +121,53 @@ const drawLayer = new VectorLayer({
 // The source is created once and never swapped: a new date just redraws an offscreen
 // canvas (see renderRasterLayer) and calls source.changed(), so no PNG encode/decode
 // happens per slice — that was the bottleneck on large sites.
-let currentRaster = null; // { canvas, extent: [minX, minY, maxX, maxY] in EPSG:3857 }
-const ndviRasterSource = new ImageCanvas({
-    projection: 'EPSG:3857',
-    ratio: 1,
-    canvasFunction: (extent, resolution, pixelRatio, size) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = size[0];
-        canvas.height = size[1];
-        if (!currentRaster) return canvas;
-        const [minX, minY, maxX, maxY] = currentRaster.extent;
-        const sx = size[0] / (extent[2] - extent[0]);
-        const sy = size[1] / (extent[3] - extent[1]);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(currentRaster.canvas,
-            (minX - extent[0]) * sx, (extent[3] - maxY) * sy,
-            (maxX - minX) * sx, (maxY - minY) * sy);
-        return canvas;
-    },
-});
-const ndviRasterLayer = new ImageLayer({ source: ndviRasterSource, opacity: 0.85, zIndex: OVERLAY_Z_INDEX });
+let currentRaster = null; // { canvas, extent: [minX, minY, maxX, maxY] and rings (selected field) in the cube's own CRS }
+// The raster is drawn axis-aligned in the cube's own projection (UTM) and OpenLayers
+// reprojects it to the view's Web Mercator, so the grid convergence is handled by
+// OL/proj4 and there is no manual warping here. The source is created once the cube's
+// CRS is known (see setRasterSourceCrs).
+let ndviRasterSource = null;
+let ndviRasterSourceCrs = null;
+const ndviRasterLayer = new ImageLayer({ opacity: 0.85, zIndex: OVERLAY_Z_INDEX });
+function setRasterSourceCrs(crs) {
+    if (ndviRasterSourceCrs === crs) return;
+    ndviRasterSourceCrs = crs;
+    ndviRasterSource = new ImageCanvas({
+        projection: crs,
+        ratio: 1,
+        canvasFunction: (extent, resolution, pixelRatio, size) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = size[0];
+            canvas.height = size[1];
+            if (!currentRaster) return canvas;
+            const [minX, minY, maxX, maxY] = currentRaster.extent;
+            const sx = size[0] / (extent[2] - extent[0]);
+            const sy = size[1] / (extent[3] - extent[1]);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(currentRaster.canvas,
+                (minX - extent[0]) * sx, (extent[3] - maxY) * sy,
+                (maxX - minX) * sx, (maxY - minY) * sy);
+            if (currentRaster.rings && outsideDim > 0) {
+                // Knock back the NDVI everywhere except inside the selected field.
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.fillStyle = `rgba(0, 0, 0, ${outsideDim})`;
+                ctx.beginPath();
+                ctx.rect(0, 0, size[0], size[1]);
+                for (const ring of currentRaster.rings) {
+                    ring.forEach(([X, Y], i) => {
+                        const px = (X - extent[0]) * sx, py = (extent[3] - Y) * sy;
+                        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                    });
+                    ctx.closePath();
+                }
+                ctx.fill('evenodd');
+                ctx.globalCompositeOperation = 'source-over';
+            }
+            return canvas;
+        },
+    });
+    ndviRasterLayer.setSource(ndviRasterSource);
+}
 
 const map = new Map({
     target: 'map',
@@ -244,12 +285,21 @@ const YIELD_RAMP = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#91cf60', '#1a9
 // Colour stretch: from the lowest peak NDVI among the loaded fields to just above the
 // highest, recomputed as fields are computed (see updateYieldDomain).
 const YIELD_DOMAIN = [0.6, 0.95];
-const yieldState = { on: false, cubeReady: false };
+const yieldState = { on: false, cubeReady: false, tonnes: false };
+// Indicative conversion of the proxy to tonnes per hectare: a straight line from the 1-5 t/ha
+// scale on the project's yield slide. NOT calibrated against measured yields.
+const TONNES_NDVI_RANGE = [0.6, 0.95]; // peak NDVI that maps to 1 and to 5 t/ha
+function yieldToTonnes(v) {
+    const f = (v - TONNES_NDVI_RANGE[0]) / (TONNES_NDVI_RANGE[1] - TONNES_NDVI_RANGE[0]);
+    return 1 + 4 * Math.max(0, Math.min(1, f));
+}
 
 const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
     fill: new Fill({ color: 'rgba(255, 152, 0, 0.08)' }),
 });
+const farmSelectedNoFill = new Style({ stroke: new Stroke({ color: '#ffffff', width: 2 }) });
+const farmSelectedThin = new Style({ stroke: new Stroke({ color: '#ffffff', width: 1 }) });
 const yieldStyleCache = {};
 function updateYieldDomain() {
     let lo = Infinity, hi = -Infinity;
@@ -264,10 +314,13 @@ function updateYieldDomain() {
     YIELD_DOMAIN[1] = hi + 0.03 * (hi - lo); // a little headroom so the top field isn't off the scale
 }
 function yieldColorIndex(v) {
-    const f = (v - YIELD_DOMAIN[0]) / (YIELD_DOMAIN[1] - YIELD_DOMAIN[0]);
+    // In t/ha mode the colours use the fixed 1-5 t/ha scale so they match the legend.
+    const [d0, d1] = yieldState.tonnes ? TONNES_NDVI_RANGE : YIELD_DOMAIN;
+    const f = (v - d0) / (d1 - d0);
     return Math.max(0, Math.min(YIELD_RAMP.length - 1, Math.floor(f * YIELD_RAMP.length)));
 }
 function farmFieldStyle(feature) {
+    if (feature === selectedFarmFeature) return currentRaster ? farmSelectedThin : farmSelectedNoFill; // plain white outline, no orange or fill (keeps NDVI visible)
     if (!yieldState.on) return farmBaseStyle;
     const v = feature.get('yieldValue');
     if (v === undefined || v === null) return farmBaseStyle; // not computed yet / no usable data
@@ -312,28 +365,46 @@ function updateYieldReadout(feature) {
     const titleEl = document.getElementById('ndvi-panel-title');
     const infoEl = document.getElementById('ndvi-site-info');
     if (!feature) { titleEl.textContent = 'NDVI timeseries'; infoEl.innerHTML = ''; return; }
-    titleEl.textContent = String(feature.get('FARM_NAME') || feature.get('FIELD_NAME') || 'Field');
+    const fieldId = feature.get('FIELD_ID');
+    titleEl.innerHTML = escapeHtml(String(feature.get('FARM_NAME') || feature.get('FIELD_NAME') || 'Field'))
+        + (fieldId ? `<span class="panel-title-id" title="Field ID">${escapeHtml(String(fieldId))}</span>` : '');
     const items = [];
-    const item = (label, value, tip) => `<span class="info-item"${tip ? ` title="${tip}"` : ''}><span class="info-label">${label}</span>${value}</span>`;
+    const item = (label, valueHtml, { tip, cls = '' } = {}) =>
+        `<div class="info-item"${tip ? ` title="${tip}"` : ''}><span class="info-label">${label}</span><span class="info-value ${cls}">${valueHtml}</span></div>`;
     const crop = feature.get('CROP');
-    if (crop) items.push(item('Crop', `<b>${escapeHtml(String(crop))}</b>`));
+    items.push(item('Crop', crop ? `<b>${escapeHtml(String(crop))}</b>` : '\u2013', { cls: 'crop', tip: crop ? escapeHtml(String(crop)) : '' }));
     const areaHa = fieldAreaHa(feature);
-    if (areaHa !== null) items.push(item('Site area', `<b>${areaHa.toFixed(1)}</b> ha`));
+    items.push(item('Site area', areaHa !== null ? `<b>${areaHa.toFixed(1)}</b> <span class="info-unit">ha</span>` : '\u2013'));
     const v = feature.get('yieldValue');
     if (v === undefined) {
         items.push(item('Yield proxy', 'Computing\u2026'));
     } else if (v === null) {
-        items.push(item('NDVI', feature.get('yieldOutside') ? 'Outside the data cube' : 'Not enough clear-sky observations'));
+        items.push(item('Yield proxy', feature.get('yieldOutside') ? 'Outside data cube' : 'No clear scenes'));
     } else {
-        items.push(item('Yield proxy',
-            `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span><b>${v.toFixed(3)}</b> <span class="info-year">${feature.get('yieldYear')}</span>`,
-            'Highest NDVI on the chart, and the year it occurs'));
+        const chip = `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span>`;
+        if (yieldState.tonnes) {
+            const t = yieldToTonnes(v);
+            items.push(item('Yield',
+                `${chip}<b>${t.toFixed(1)}</b> <span class="info-unit">t/ha</span><span class="info-year">${feature.get('yieldYear')}</span>`,
+                { tip: 'Indicative, not calibrated: peak NDVI 0.60 is shown as 1 t/ha and 0.95 as 5 t/ha' }));
+            if (areaHa !== null) items.push(item('Total', `<b>${(t * areaHa).toFixed(1)}</b> <span class="info-unit">t</span>`, { tip: 'Yield (t/ha) x site area (ha)' }));
+        } else {
+            items.push(item('Yield proxy', `${chip}<b>${v.toFixed(3)}</b><span class="info-year">${feature.get('yieldYear')}</span>`,
+                { tip: 'Highest NDVI on the chart, and the year it occurs' }));
+        }
     }
     infoEl.innerHTML = items.join('');
 }
 
 let yieldQueueRunning = false;
+function setYieldNote(text) {
+    const el = document.getElementById('yield-note');
+    el.textContent = text || '';
+    el.hidden = !text;
+}
+
 async function computeYieldForLoadedFields(selectedFeature) {
+    if (!yieldState.cubeReady && yieldState.on) setYieldNote('Loading NDVI data\u2026');
     const ndviData = await loadNdviData();
     yieldState.cubeReady = true;
     if (selectedFeature && selectedFeature.get('yieldValue') === undefined) {
@@ -353,15 +424,17 @@ async function computeYieldForLoadedFields(selectedFeature) {
             }
             updateYieldDomain();
             farmLayer.changed();
+            if (yieldState.on) setYieldNote(`Calculating\u2026 ${farmSource.getFeatures().filter((f) => f.get('yieldValue') !== undefined).length} of ${farmSource.getFeatures().length} fields`);
             await new Promise((r) => setTimeout(r, 0)); // let the UI breathe between batches
         }
     } finally {
         yieldQueueRunning = false;
+        setYieldNote('');
         if (selectedFarmFeature) updateYieldReadout(selectedFarmFeature); // chip colour follows the final stretch
     }
 }
 // Fields that load after the cube is ready (panning to new areas) get computed too.
-farmSource.on('addfeature', () => { if (yieldState.cubeReady) computeYieldForLoadedFields(null); });
+farmSource.on('addfeature', () => { if (yieldState.cubeReady || yieldState.on) computeYieldForLoadedFields(null).catch((e) => console.error('Yield computation failed:', e)); });
 
 function syncYieldControls() {
     const farmsOn = document.getElementById('farms-toggle').checked;
@@ -370,9 +443,25 @@ function syncYieldControls() {
     if (!farmsOn && yieldState.on) {
         document.getElementById('yield-toggle').checked = false;
         yieldState.on = false;
+        setYieldNote('');
     }
+    const unitsBtn = document.getElementById('yield-units-button');
+    unitsBtn.disabled = !yieldState.on;
+    document.getElementById('yield-chart-button').disabled = !yieldState.on;
+    if (!yieldState.on && yieldState.tonnes) setYieldTonnes(false);
     farmLayer.changed();
 }
+function setYieldTonnes(on) {
+    yieldState.tonnes = on;
+    const btn = document.getElementById('yield-units-button');
+    btn.classList.toggle('active', on);
+    btn.textContent = on ? 'Show as NDVI' : 'Show as t/ha';
+    if (typeof ycDialog !== 'undefined' && !ycDialog.hidden) drawYieldChart();
+    document.getElementById('yield-legend').hidden = !on;
+    farmLayer.changed();
+    if (selectedFarmFeature) updateYieldReadout(selectedFarmFeature);
+}
+document.getElementById('yield-units-button').addEventListener('click', () => setYieldTonnes(!yieldState.tonnes));
 // "About the yield proxy" dialog: the (i) button opens it; the x, a click on the
 // dimmed backdrop, or Escape closes it. The button sits inside the checkbox's label,
 // so its click must not also toggle the layer.
@@ -388,6 +477,10 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') yi
 document.getElementById('yield-toggle').addEventListener('change', (event) => {
     yieldState.on = event.target.checked;
     syncYieldControls();
+    // Turning the layer on starts the calculation itself (loading the data cube if needed);
+    // it no longer waits for a field to be clicked first.
+    if (yieldState.on) computeYieldForLoadedFields(selectedFarmFeature).catch((e) => { console.error('Yield computation failed:', e); setYieldNote('Could not load the NDVI data'); });
+    else setYieldNote('');
 });
 
 document.getElementById('farms-toggle').addEventListener('change', (event) => {
@@ -422,14 +515,24 @@ let gridSizeMeters = 0;
 const siteExtent = Object.values(SITES)[0].extent;
 const GRID_PROJ_DEF = `+proj=tmerc +lat_0=0 +lon_0=${(siteExtent[0] + siteExtent[2]) / 2} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs`;
 
+const SECTION_M = 1609.344; // one mile: nominal size of a survey section (label sizing and the regular-grid fallback)
 function updateGrid() {
     gridSource.clear();
     forestCellSource.clear();
     forestRequestId++;
     const note = document.getElementById('grid-note');
     note.hidden = true;
+    note.textContent = 'Zoom in to see this grid';
     if (!gridSizeMeters) { setForestNote(forestCellLayer.getVisible() || reforestLayer.getVisible() ? 'Choose a grid size above' : ''); return; }
     const [w, s, e, n] = map.getView().calculateExtent(map.getSize());
+    // The BLM option follows the real US Public Land Survey section lines; if that
+    // data is missing here or the service fails, it falls back to a regular one-mile grid.
+    if (gridSizeMeters === SECTION_M) { updateSurveyGrid(w, s, e, n, forestRequestId); return; }
+    drawRegularGrid(w, s, e, n);
+}
+
+function drawRegularGrid(w, s, e, n) {
+    const note = document.getElementById('grid-note');
     const toUtm = proj4('EPSG:4326', GRID_PROJ_DEF);
     // UTM bbox of the visible extent (sample the edges: lat/lon boxes are curved in UTM).
     let minE = Infinity, minN = Infinity, maxE = -Infinity, maxN = -Infinity;
@@ -471,10 +574,55 @@ function updateGrid() {
 const forestCellSource = new VectorSource();
 const FOREST_RAMP = ['#edf8e9', '#c7e9c0', '#a1d99b', '#74c476', '#41ab5d', '#238b45', '#006d2c', '#00441b'];
 const forestStyleCache = {};
-function forestCellStyle(feature) {
+// Both colourings label each cell at its top-left (north-west) corner.
+function cellCornerPoint(feature) {
+    let p = feature.get('nwPoint');
+    if (!p) {
+        // The polygon's own top-left vertex (survey sections are slightly skewed, so the
+        // bounding-box corner can lie outside the cell).
+        const g = feature.getGeometry();
+        const [minX, minY, maxX, maxY] = g.getExtent();
+        const w = maxX - minX || 1, h = maxY - minY || 1;
+        let best = null, bestScore = Infinity;
+        for (const [x, y] of g.getCoordinates()[0]) {
+            const score = (x - minX) / w + (maxY - y) / h;
+            if (score < bestScore) { bestScore = score; best = [x, y]; }
+        }
+        p = new Point(best);
+        feature.set('nwPoint', p, true);
+    }
+    return p;
+}
+function cellLabel(text, color) {
+    return new Text({
+        text,
+        overflow: true,
+        textAlign: 'left',
+        textBaseline: 'top',
+        offsetX: 8,
+        offsetY: 8,
+        font: '600 11px -apple-system, BlinkMacSystemFont, sans-serif',
+        fill: new Fill({ color }),
+    });
+}
+// Fill on the polygon, plus the label drawn on the corner point.
+function cellStyles(fillColor, text) {
+    const styles = [new Style({ fill: new Fill({ color: fillColor }) })];
+    if (text) styles.push(new Style({ geometry: cellCornerPoint, text }));
+    return styles;
+}
+function cellIsBigOnScreen(resolution) {
+    // `resolution` is Web Mercator metres per pixel, which overstates ground metres by 1/cos(lat).
+    const lat = map.getView().getCenter()[1];
+    return gridSizeMeters / Math.cos(lat * Math.PI / 180) / resolution > 40;
+}
+function forestCellStyle(feature, resolution) {
     const f = feature.get('forest');
     const idx = Math.min(FOREST_RAMP.length - 1, Math.floor(f * FOREST_RAMP.length));
-    return forestStyleCache[idx] ??= new Style({ fill: new Fill({ color: FOREST_RAMP[idx] + 'cc' }) });
+    const pct = Math.round(f * 100);
+    const label = cellIsBigOnScreen(resolution);
+    const key = `${idx}|${label ? pct : ''}`;
+    return forestStyleCache[key] ??= cellStyles(FOREST_RAMP[idx] + 'cc', label ? cellLabel(`${pct}%`, idx >= 5 ? '#fff' : '#222') : null);
 }
 const forestCellLayer = new VectorLayer({
     source: forestCellSource,
@@ -499,7 +647,13 @@ function scheduleForestCover(params) {
     if (!forestCellLayer.getVisible() && !reforestLayer.getVisible()) return;
     setForestNote('Estimating forest cover…');
     const requestId = ++forestRequestId;
-    forestTimer = setTimeout(() => computeForestCover(params, requestId), 500);
+    forestTimer = setTimeout(() => {
+        const run = params.cells ? computeForestCoverCells(params.cells, requestId) : computeForestCover(params, requestId);
+        Promise.resolve(run).catch((e) => {
+            console.error('Forest cover estimate failed:', e);
+            if (requestId === forestRequestId) setForestNote('Could not estimate forest cover');
+        });
+    }, 500);
 }
 
 async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
@@ -573,6 +727,140 @@ async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
         if (requestId === forestRequestId) setForestNote('Could not estimate forest cover');
     }
 }
+// ---- BLM survey grid (US Public Land Survey System) ------------------------------
+// Farm fields in the US Midwest follow the PLSS: 1-mile sections. The BLM publishes the
+// section polygons; they are downloaded for the view and drawn exactly as published, so
+// the grid follows the real survey lines (which drift and jog) instead of a rigid lattice.
+const PLSS_SECTION_URL = 'https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/2/query';
+const PLSS_MAX_VIEW_DEG = 0.35; // widest view (degrees of longitude) the survey grid is drawn for
+let plssCache = null; // { bbox: [w, s, e, n], quarters: [lon/lat section rings] }
+
+async function loadSurveySections(w, s, e, n) {
+    if (plssCache) {
+        const [cw, cs, ce, cn] = plssCache.bbox;
+        if (w >= cw && s >= cs && e <= ce && n <= cn) return plssCache.quarters;
+    }
+    const padX = (e - w) * 0.5, padY = (n - s) * 0.5;
+    const bbox = [w - padX, s - padY, e + padX, n + padY];
+    const quarters = await fetchSurveySections(bbox);
+    plssCache = { bbox, quarters };
+    return quarters;
+}
+
+async function fetchSurveySections(bbox) {
+    const params = new URLSearchParams({
+        geometry: bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326',
+        spatialRel: 'esriSpatialRelIntersects', outFields: 'FRSTDIVID', returnGeometry: 'true', f: 'geojson',
+    });
+    const response = await fetch(`${PLSS_SECTION_URL}?${params}`);
+    if (!response.ok) throw new Error(`PLSS request failed: ${response.status}`);
+    const json = await response.json();
+    if (json.error) throw new Error(`PLSS error: ${json.error.message}`);
+    const quarters = [];
+    for (const f of json.features || []) {
+        const g = f.geometry;
+        if (!g) continue;
+        const polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+        for (const p of polys) quarters.push(p[0]); // outer ring of each section, as published
+    }
+    return quarters;
+}
+
+async function updateSurveyGrid(w, s, e, n, requestId) {
+    const note = document.getElementById('grid-note');
+    if (e - w > PLSS_MAX_VIEW_DEG) {
+        note.hidden = false;
+        setForestNote('Zoom in to estimate forest cover');
+        return;
+    }
+    let quarters = [];
+    try {
+        quarters = await loadSurveySections(w, s, e, n);
+    } catch (err) {
+        console.error('Survey grid unavailable:', err);
+    }
+    if (requestId !== forestRequestId) return; // the view or grid size changed meanwhile
+    const inView = quarters.filter((ring) => {
+        const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+        return Math.max(...xs) >= w && Math.min(...xs) <= e && Math.max(...ys) >= s && Math.min(...ys) <= n;
+    });
+    if (inView.length === 0) {
+        // No survey data here (or the service is down): fall back to the regular grid.
+        drawRegularGrid(w, s, e, n);
+        note.textContent = 'No survey lines here: showing a regular grid';
+        note.hidden = false;
+        return;
+    }
+    gridSource.addFeatures(inView.map((ring) => new Feature(new LineString(ring))));
+    scheduleForestCover({ cells: inView });
+}
+
+// Forest share for arbitrary cell polygons (the survey quarters): sample the same NLCD
+// image and count the forest pixels whose centre lies inside each cell.
+async function forestFractionsForCells(cells, stillWanted = () => true) {
+    let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+    for (const ring of cells) for (const [lon, lat] of ring) {
+        minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+        minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+    }
+    const midLat = (minLat + maxLat) / 2;
+    const degLat = 30 / 111320, degLon = degLat / Math.cos(midLat * Math.PI / 180);
+    const W = Math.min(1024, Math.ceil((maxLon - minLon) / degLon));
+    const H = Math.min(1024, Math.ceil((maxLat - minLat) / degLat));
+    const url = 'https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
+        service: 'WMS', version: '1.1.1', request: 'GetMap',
+        layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
+        bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H,
+        format: 'image/png', transparent: 'true',
+    });
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('NLCD image failed to load')); img.src = url; });
+    if (!stillWanted()) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, W, H).data;
+    const sx = W / (maxLon - minLon), sy = H / (maxLat - minLat);
+    return cells.map((ring) => {
+        const pr = ring.map(([lon, lat]) => [(lon - minLon) * sx, (maxLat - lat) * sy]);
+        const path = new Path2D();
+        pr.forEach(([x, y], i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)));
+        path.closePath();
+        const x0 = Math.max(0, Math.floor(Math.min(...pr.map((p) => p[0])))), x1 = Math.min(W - 1, Math.ceil(Math.max(...pr.map((p) => p[0]))));
+        const y0 = Math.max(0, Math.floor(Math.min(...pr.map((p) => p[1])))), y1 = Math.min(H - 1, Math.ceil(Math.max(...pr.map((p) => p[1]))));
+        let total = 0, forest = 0;
+        for (let j = y0; j <= y1; j++) {
+            for (let i = x0; i <= x1; i++) {
+                if (!ctx.isPointInPath(path, i + 0.5, j + 0.5)) continue;
+                const k = (j * W + i) * 4;
+                if (px[k + 3] === 0) continue; // no data
+                total++;
+                for (const [fr, fg, fb] of NLCD_FOREST_RGB) {
+                    if (Math.abs(px[k] - fr) < 3 && Math.abs(px[k + 1] - fg) < 3 && Math.abs(px[k + 2] - fb) < 3) { forest++; break; }
+                }
+            }
+        }
+        return total ? forest / total : null;
+    });
+}
+
+async function computeForestCoverCells(cells, requestId) {
+    const fractions = await forestFractionsForCells(cells, () => requestId === forestRequestId);
+    if (!fractions || requestId !== forestRequestId) return;
+    const features = [];
+    cells.forEach((ring, i) => {
+        if (fractions[i] === null) return;
+        const feat = new Feature(new Polygon([ring]));
+        feat.set('forest', fractions[i]);
+        features.push(feat);
+    });
+    forestCellSource.clear();
+    forestCellSource.addFeatures(features);
+    setForestNote('');
+}
+
 // ---- Reforestation target ----------------------------------------------------
 // Same per-cell forest share as above, shown as target minus current cover (in
 // percentage points): positive = forest to add (greens), negative = forest to
@@ -586,24 +874,13 @@ function reforestTarget() {
 }
 function reforestStyle(feature, resolution) {
     const delta = Math.round(reforestTarget() - feature.get('forest') * 100);
-    // `resolution` is Web Mercator metres per pixel, which overstates ground metres by 1/cos(lat).
-    const lat = map.getView().getCenter()[1];
-    const cellPx = gridSizeMeters / Math.cos(lat * Math.PI / 180) / resolution;
-    const label = cellPx > 40 ? (delta > 0 ? `+${delta}%` : delta < 0 ? `\u2212${-delta}%` : '0%') : '';
+    const label = cellIsBigOnScreen(resolution) ? (delta > 0 ? `+${delta}%` : delta < 0 ? `\u2212${-delta}%` : '0%') : '';
     const key = `${delta}|${label}`;
     if (!reforestStyleCache[key]) {
         const bin = Math.min(Math.floor(Math.abs(delta) / 10), (delta >= 0 ? REFOREST_ADD_RAMP : REFOREST_CUT_RAMP).length - 1);
         const color = delta === 0 ? '#ffffff55' : (delta > 0 ? REFOREST_ADD_RAMP : REFOREST_CUT_RAMP)[bin] + 'cc';
         const dark = delta > 0 ? bin >= 4 : delta < 0 ? bin >= 4 : false;
-        reforestStyleCache[key] = new Style({
-            fill: new Fill({ color }),
-            text: label ? new Text({
-                text: label,
-                overflow: true,
-                font: '600 11px -apple-system, BlinkMacSystemFont, sans-serif',
-                fill: new Fill({ color: dark ? '#fff' : '#222' }),
-            }) : undefined,
-        });
+        reforestStyleCache[key] = cellStyles(color, label ? cellLabel(label, dark ? '#fff' : '#222') : null);
     }
     return reforestStyleCache[key];
 }
@@ -649,13 +926,20 @@ document.querySelectorAll('input[name="cell-layer"]').forEach((radio) => {
 document.getElementById('reforest-target').addEventListener('input', () => reforestLayer.changed());
 
 map.on('moveend', updateGrid);
-document.querySelectorAll('input[name="grid-size"]').forEach((radio) => {
-    radio.addEventListener('change', () => {
-        gridSizeMeters = parseFloat(radio.value);
-        syncCellLayerControls();
-        updateGrid();
-    });
+const GRID_SIZES = [0, 1000, 2000, SECTION_M]; // None, 1 km, 2 km, BLM (survey sections, ~1 mile)
+const gridSlider = document.getElementById('grid-size-slider');
+function applyGridSlider() {
+    const i = Number(gridSlider.value);
+    gridSizeMeters = GRID_SIZES[i];
+    document.querySelectorAll('#grid-slider .gs-labels button').forEach((b) => b.classList.toggle('active', Number(b.dataset.i) === i));
+    syncCellLayerControls();
+    updateGrid();
+}
+gridSlider.addEventListener('input', applyGridSlider); // step=1, so the thumb snaps to a marker
+document.querySelectorAll('#grid-slider .gs-labels button').forEach((b) => {
+    b.addEventListener('click', () => { gridSlider.value = b.dataset.i; applyGridSlider(); });
 });
+document.querySelector('#grid-slider .gs-labels button[data-i="0"]').classList.add('active');
 
 // Basemap — MapTiler's satellite imagery style, same API key already used by the
 // other openlayers apps in this repo.
@@ -730,7 +1014,15 @@ onAuthStateChanged(auth, (user) => {
     authResolved = true;
     current_user = user;
     updateLoginButton();
+    if (user) preloadCubes();
 });
+
+// Once signed in (including a restored session at page load), start fetching both data
+// cubes straight away instead of waiting for the first click / "Visible" switch.
+function preloadCubes() {
+    loadNdviData().catch((e) => console.error('NDVI cube preload failed:', e));
+    loadRgbData().catch((e) => console.error('RGB cube preload failed:', e));
+}
 
 async function loginClicked() {
     if (current_user) {
@@ -742,6 +1034,7 @@ async function loginClicked() {
     try {
         const result = await signInWithPopup(auth, provider);
         current_user = result.user;
+        preloadCubes();
     } catch (e) {
         console.error('Sign-in failed:', e);
     }
@@ -932,7 +1225,11 @@ function loadNdviData() {
             const dates = decodeTimeCoordinate(time, timeNode.attrs);
 
             ndviLoadedSites[siteKey] = true;
-            return { ndvi, x, y, dates, crs };
+            const sceneCloud = computeSceneCloud(ndvi);
+            const cube = { ndvi, x, y, dates, crs, sceneCloud };
+            lastNdviData = cube;
+            updateCloudCount();
+            return cube;
         })();
         // Don't cache a failed load: let the next click retry.
         ndviDataPromise.catch(() => { delete ndviPromisesBySite[siteKey]; });
@@ -941,9 +1238,8 @@ function loadNdviData() {
 }
 
 // A second, independently-generated datacube for the same site — a true-color
-// RGB composite rather than a derived index. Loaded lazily (only once the user
-// actually switches to "Visible" mode — see chartConfig.layerMode) rather than
-// eagerly alongside the NDVI cube, since most sessions won't need it. Its own
+// RGB composite rather than a derived index. Preloaded in the background as soon as
+// the user is signed in (see preloadCubes), alongside the NDVI cube. Its own
 // time axis is a different length (103 dates vs. NDVI's, at last count, 138)
 // and doesn't line up 1:1 with the NDVI series' dates — a separate acquisition/
 // cloud-masking run — so selecting an NDVI observation looks up the *nearest*
@@ -1048,6 +1344,46 @@ function ensureProjectionRegistered(epsgCode) {
     return true;
 }
 
+// ---- Cloud screening --------------------------------------------------------------
+// The cube is already cloud-masked (masked pixels are NaN), but scenes that were mostly
+// cloudy still carry haze, thin cloud and shadow in the pixels that survived. Each scene
+// gets a "cloud cover" score: the share of pixels that are masked, relative to the
+// clearest scene in the cube (so permanent no-data, such as the swath edge, is not
+// counted as cloud). Scenes above the threshold in the settings dialog are left out of
+// the chart, the yield proxy and the date markers.
+const cloudConfig = { maxCloudPct: 50 };
+let lastNdviData = null;
+
+function computeSceneCloud(ndvi) {
+    const [nt, ny, nx] = ndvi.shape;
+    const data = ndvi.data, n = ny * nx;
+    const valid = new Float64Array(nt);
+    let best = 0;
+    for (let t = 0; t < nt; t++) {
+        const base = t * n;
+        let c = 0;
+        for (let i = 0; i < n; i++) if (data[base + i] === data[base + i]) c++;
+        valid[t] = c;
+        if (c > best) best = c;
+    }
+    const cloud = new Float32Array(nt);
+    for (let t = 0; t < nt; t++) cloud[t] = best > 0 ? Math.max(0, 1 - valid[t] / best) : 1;
+    return cloud;
+}
+
+function sceneIsClear(ndviData, t) {
+    return ndviData.sceneCloud[t] * 100 <= cloudConfig.maxCloudPct;
+}
+
+function updateCloudCount() {
+    const el = document.getElementById('ndvi-settings-cloud-count');
+    if (!el || !lastNdviData) return;
+    const total = lastNdviData.sceneCloud.length;
+    let kept = 0;
+    for (let t = 0; t < total; t++) if (sceneIsClear(lastNdviData, t)) kept++;
+    el.textContent = `${total - kept} of ${total} scenes excluded`;
+}
+
 // Averages ndvi (shape [time, y, x], row-major) over every grid-cell center that
 // falls inside `polygon` (an ol/geom/Polygon already in the array's own CRS), for
 // each timestep — skipping NaN (cloud-masked) pixels. Returns one point per
@@ -1078,6 +1414,7 @@ function computeObservations(ndviData, polygon) {
 
     const observations = [];
     for (let t = 0; t < nt; t++) {
+        if (!sceneIsClear(ndviData, t)) continue; // too cloudy: see the cloud threshold in settings
         const base = t * ny * nx;
         let sum = 0, count = 0;
         for (const idx of insideIdx) {
@@ -1137,39 +1474,14 @@ function hideNdviLegend() {
     document.getElementById('ndvi-legend-date').textContent = '';
     document.getElementById('ndvi-layer-loading').classList.remove('visible');
     currentRaster = null;
-    ndviRasterSource.changed();
+    drawLayer.changed();
+    farmLayer.changed();
+    if (ndviRasterSource) ndviRasterSource.changed();
 }
 
-// Shared by renderNdviRaster/renderRgbRaster: rasterizes a (y,x) grid into a
-// canvas via a per-pixel `getPixelColor(j, i)` callback (returning an [r,g,b]
-// array, or a falsy value for a transparent/no-data pixel), reprojects its
-// extent from `crs` into EPSG:3857, and sets it as ndviRasterLayer's source.
-//
-// Canvas row 0 must be the northernmost row for the image to appear upright;
-// sort each axis' indices into ascending/descending order rather than assuming
-// the coordinate arrays are already stored that way.
-//
-// Reprojecting just the two extent corners into EPSG:3857 ourselves — via the
-// same `transform` already proven correct by the polygon aggregation — rather
-// than handing ImageStatic the source `crs` (e.g. EPSG:32630) and letting OL's
-// generic reproj/Image machinery warp it on the fly. A site this small (~2km) is
-// effectively rigid under any of these transforms, so this corner-only
-// approximation is visually exact; it's the *destination* projection that
-// matters here, not the source, and EPSG:3857 is deliberate, not 4326:
-//
-// useGeographic() only sets ol/proj's *user* projection (so view.getCenter()/
-// Draw output read as lon/lat) — a vector-tile basemap's View still renders
-// internally in EPSG:3857 (Web Mercator), confirmed empirically via
-// CanvasImageLayerRenderer's prepareFrame: frameState.extent came back in Web
-// Mercator meters like [828483, 5932320, ...], not degrees. Reprojecting to
-// EPSG:3857 up front and passing `projection: 'EPSG:3857'` (matching the frame's
-// real projection exactly) makes OL's own equivalence check treat this as
-// "already in the target projection" and skip its ReprojImage warp path — which,
-// for reasons not fully tracked down, renders a blank canvas here even for the
-// otherwise well-supported EPSG:4326<->3857 pair (confirmed by directly reading
-// back 0 opaque pixels from ReprojImage's own internal canvas). Feeding
-// ImageStatic coordinates that are already in the frame's exact projection
-// sidesteps that path entirely and uses the simple, direct draw instead.
+// Shared by renderNdviRaster/renderRgbRaster. The slice is painted into a canvas with
+// row 0 the northernmost row (index orders are sorted rather than assumed), placed at
+// the cube's own extent in its own CRS, and OpenLayers reprojects it to the view.
 // Per-cube geometry, computed once and reused for every slice: the north-first /
 // west-first index orders, the EPSG:3857 extent, and the offscreen canvas +
 // pixel buffer that each slice is painted into.
@@ -1188,9 +1500,6 @@ function getRasterGeometry(x, y, crs) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (let i = 0; i < nx; i++) { const v = x.data[i]; if (v < minX) minX = v; if (v > maxX) maxX = v; }
     for (let j = 0; j < ny; j++) { const v = y.data[j]; if (v < minY) minY = v; if (v > maxY) maxY = v; }
-    const [xMin3857, yMin3857] = transform([minX - dx / 2, minY - dy / 2], crs, 'EPSG:3857');
-    const [xMax3857, yMax3857] = transform([maxX + dx / 2, maxY + dy / 2], crs, 'EPSG:3857');
-
     const canvas = document.createElement('canvas');
     canvas.width = nx;
     canvas.height = ny;
@@ -1199,7 +1508,7 @@ function getRasterGeometry(x, y, crs) {
     g = {
         nx, ny, yOrder, xOrder, canvas, ctx, imageData,
         pixels: new Uint32Array(imageData.data.buffer), // one write per pixel (little-endian ABGR)
-        extent: [xMin3857, yMin3857, xMax3857, yMax3857],
+        extent: [minX - dx / 2, minY - dy / 2, maxX + dx / 2, maxY + dy / 2], // in the cube's CRS
     };
     rasterGeometryCache.set(y, g);
     return g;
@@ -1224,10 +1533,14 @@ const NDVI_LUT = (() => {
 // takes its reprojection path — see the long-standing note in the git history about
 // ReprojImage rendering blank here.
 function renderRasterLayer(x, y, crs, fill) {
+    ensureProjectionRegistered(crs);
+    setRasterSourceCrs(crs);
     const g = getRasterGeometry(x, y, crs);
     fill(g.pixels, g);
     g.ctx.putImageData(g.imageData, 0, 0);
-    currentRaster = { canvas: g.canvas, extent: g.extent };
+    const hadRaster = !!currentRaster;
+    currentRaster = { canvas: g.canvas, extent: g.extent, rings: fieldRingsInCrs(selectedFarmFeature, crs) };
+    if (!hadRaster) { drawLayer.changed(); farmLayer.changed(); }
     ndviRasterSource.changed();
     showNdviLegend();
 }
@@ -1936,7 +2249,7 @@ function drawChart() {
     `;
 
     document.getElementById('ndvi-panel-body').innerHTML = `
-        <div class="ndvi-chart-hint">Click a marker to load that date's NDVI on the map</div>
+        <div class="ndvi-chart-hint">Click a marker to load that date's imagery</div>
         <div class="ndvi-chart-row">
             <div class="ndvi-chart-svg-wrap">${svg}</div>
             ${legend}
@@ -2226,6 +2539,7 @@ async function analyzePolygon(polygonFeature) {
 
 function clearSelection() {
     selectedFarmFeature = null;
+    farmLayer.changed();
     updateYieldReadout(null);
     drawSource.clear();
     hideNdviPanel();
@@ -2240,8 +2554,28 @@ function clearSelection() {
 // analyzePolygon pipeline. Only the farm-boundaries layer is selectable.
 let selectedFarmFeature = null;
 
+// Farm features live in the view projection (EPSG:3857); analyzePolygon wants lon/lat.
+function analyzeSelectedField() {
+    if (!selectedFarmFeature) return;
+    const geom = selectedFarmFeature.getGeometry().clone();
+    const [x0] = geom.getExtent();
+    if (Math.abs(x0) > 360) geom.transform('EPSG:3857', 'EPSG:4326');
+    analyzePolygon(new Feature(geom));
+}
+
+// The cloud threshold changed: recompute the chart for the selected field and the yield
+// proxy for every loaded field with the new set of scenes.
+function applyCloudThreshold() {
+    updateCloudCount();
+    if (!lastNdviData) return;
+    for (const f of farmSource.getFeatures()) f.set('yieldValue', undefined);
+    analyzeSelectedField();
+    computeYieldForLoadedFields(selectedFarmFeature).catch((e) => console.error('Yield computation failed:', e));
+}
+
 function selectFarmField(farmFeature) {
     selectedFarmFeature = farmFeature;
+    farmLayer.changed(); // restyle: the selected field is drawn white
     drawSource.clear();
     // Drop the previous field's NDVI map overlay and selected date, as starting a new
     // drawing used to: otherwise the last date's raster stays painted over the map.
@@ -2253,11 +2587,7 @@ function selectFarmField(farmFeature) {
     drawSource.addFeature(highlight);
     updateYieldReadout(farmFeature);
 
-    // Farm features live in the view projection (EPSG:3857); analyzePolygon wants lon/lat.
-    const geom = farmFeature.getGeometry().clone();
-    const [x0] = geom.getExtent();
-    if (Math.abs(x0) > 360) geom.transform('EPSG:3857', 'EPSG:4326');
-    analyzePolygon(new Feature(geom));
+    analyzeSelectedField();
     // Compute the yield proxy for this field (and, once the cube is loaded, the rest).
     computeYieldForLoadedFields(farmFeature).catch((e) => console.error('Yield computation failed:', e));
 }
@@ -2299,10 +2629,45 @@ document.addEventListener('DOMContentLoaded', () => {
     // Chart settings popover: fixed Y-axis range + line color mode. Initializes
     // the number inputs from chartConfig's defaults so they show something
     // sensible even before the user has ever touched them.
+    const cloudSlider = document.getElementById('ndvi-settings-cloud');
+    cloudSlider.addEventListener('input', () => {
+        cloudConfig.maxCloudPct = Number(cloudSlider.value);
+        document.getElementById('ndvi-settings-cloud-value').textContent = cloudSlider.value;
+        updateCloudCount();
+    });
+    cloudSlider.addEventListener('change', applyCloudThreshold);
+    document.getElementById('ndvi-settings-dim').addEventListener('input', (event) => {
+        const pct = Number(event.target.value);
+        document.getElementById('ndvi-settings-dim-value').textContent = pct;
+        outsideDim = pct / 100;
+        if (ndviRasterSource) ndviRasterSource.changed();
+    });
     document.getElementById('ndvi-settings-ymin').value = chartConfig.yAxisMin;
     document.getElementById('ndvi-settings-ymax').value = chartConfig.yAxisMax;
+    // The settings dialog opens beside the NDVI panel, to its right and level with the
+    // gear, so the chart stays visible and changes can be watched live. If there is no
+    // room on the right it is pushed as far right as the window allows, above the gear.
+    function placeSettingsPanel() {
+        const panel = document.getElementById('ndvi-panel').getBoundingClientRect();
+        const btn = document.getElementById('ndvi-settings-button').getBoundingClientRect();
+        const dlg = document.getElementById('ndvi-settings-panel');
+        const w = dlg.offsetWidth, gap = 10;
+        dlg.style.right = 'auto';
+        if (panel.right + gap + w <= window.innerWidth - 8) {
+            dlg.style.left = `${panel.width + gap}px`;
+            dlg.style.bottom = '0px';
+        } else {
+            // Not enough room beside the panel: push it as far right as the window allows
+            // and sit it above the gear, so it covers as little of the chart as possible.
+            const left = Math.max(8, window.innerWidth - w - 8);
+            dlg.style.left = `${left - panel.left}px`;
+            dlg.style.bottom = `${panel.bottom - btn.top + 8}px`;
+        }
+    }
     document.getElementById('ndvi-settings-button').addEventListener('click', () => {
-        document.getElementById('ndvi-settings-panel').hidden = !document.getElementById('ndvi-settings-panel').hidden;
+        const dlg = document.getElementById('ndvi-settings-panel');
+        dlg.hidden = !dlg.hidden;
+        if (!dlg.hidden) placeSettingsPanel();
     });
     document.getElementById('ndvi-settings-close').addEventListener('click', () => {
         document.getElementById('ndvi-settings-panel').hidden = true;
@@ -2483,3 +2848,159 @@ document.addEventListener('DOMContentLoaded', () => {
         applyRestingHighlight();
     });
 });
+
+// ---- Chart: yield proxy vs forest cover ------------------------------------------
+// One point per farm field that has a yield proxy: x = forest share (NLCD 2024) of the
+// grid cell the field's centre falls in (BLM survey section, or the 1 km / 2 km grid if
+// one is chosen), y = the field's yield proxy (peak NDVI, or t/ha in that mode).
+const ycState = { points: [], cells: 0, skipped: 0, pending: 0, run: 0 };
+const ycDialog = document.getElementById('yield-chart-dialog');
+const ycCanvas = document.getElementById('yield-chart-canvas');
+const ycNote = document.getElementById('yield-chart-note');
+
+function pointInRing(x, y, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+
+async function computeYieldForestPoints(run) {
+    const farms = farmSource.getFeatures().filter((f) => typeof f.get('yieldValue') === 'number');
+    ycState.pending = farmSource.getFeatures().length - farms.length;
+    const size = gridSizeMeters || SECTION_M;
+    const toUtm = proj4('EPSG:4326', GRID_PROJ_DEF);
+    const BIN = 0.2; // degrees: keeps each NLCD request within its 1024 px cap
+    const bins = new globalThis.Map();
+    for (const f of farms) {
+        const g = f.getGeometry();
+        const [lon, lat] = (g.getInteriorPoint ? g.getInteriorPoint().getCoordinates() : g.getExtent().slice(0, 2));
+        const key = `${Math.floor(lon / BIN)}:${Math.floor(lat / BIN)}`;
+        if (!bins.has(key)) bins.set(key, { farms: [], w: Infinity, s: Infinity, e: -Infinity, n: -Infinity });
+        const b = bins.get(key);
+        b.farms.push({ f, lon, lat });
+        b.w = Math.min(b.w, lon); b.e = Math.max(b.e, lon); b.s = Math.min(b.s, lat); b.n = Math.max(b.n, lat);
+    }
+    const points = [];
+    let cells = 0, skipped = 0, done = 0;
+    for (const b of bins.values()) {
+        ycNote.textContent = `Reading forest cover… ${done} of ${farms.length} fields`;
+        const cellRings = new globalThis.Map(); // cell key -> ring
+        const cellOf = new globalThis.Map();    // farm -> cell key
+        if (size === SECTION_M) {
+            const pad = 0.02;
+            let rings = [];
+            try { rings = await fetchSurveySections([b.w - pad, b.s - pad, b.e + pad, b.n + pad]); } catch (err) { console.error('Survey sections unavailable:', err); }
+            for (const item of b.farms) {
+                const idx = rings.findIndex((r) => pointInRing(item.lon, item.lat, r));
+                if (idx >= 0) { cellRings.set(idx, rings[idx]); cellOf.set(item, idx); }
+            }
+        } else {
+            for (const item of b.farms) {
+                const [x, y] = toUtm.forward([item.lon, item.lat]);
+                const c = Math.floor(x / size), r = Math.floor(y / size);
+                const key = `${c},${r}`;
+                if (!cellRings.has(key)) {
+                    const ring = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1], [c, r]].map(([cx, cy]) => toUtm.inverse([cx * size, cy * size]));
+                    cellRings.set(key, ring);
+                }
+                cellOf.set(item, key);
+            }
+        }
+        if (run !== ycState.run) return;
+        const keys = [...cellRings.keys()];
+        let fractions = [];
+        if (keys.length) fractions = await forestFractionsForCells(keys.map((k) => cellRings.get(k)), () => run === ycState.run);
+        if (!fractions || run !== ycState.run) return;
+        const frac = new globalThis.Map(keys.map((k, i) => [k, fractions[i]]));
+        cells += keys.length;
+        for (const item of b.farms) {
+            const v = frac.get(cellOf.get(item));
+            if (v === undefined || v === null) { skipped++; continue; }
+            points.push({ forest: v, ndvi: item.f.get('yieldValue'), name: item.f.get('FARM_NAME') });
+        }
+        done += b.farms.length;
+        Object.assign(ycState, { points: points.slice(), cells, skipped });
+        drawYieldChart();
+    }
+    Object.assign(ycState, { points, cells, skipped });
+}
+
+function drawYieldChart() {
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = ycCanvas.clientWidth, cssH = ycCanvas.clientHeight;
+    ycCanvas.width = cssW * dpr; ycCanvas.height = cssH * dpr;
+    const ctx = ycCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    const L = 56, R = 16, T = 12, B = 44;
+    const tonnes = yieldState.tonnes;
+    const pts = ycState.points.map((p) => ({ ...p, y: tonnes ? yieldToTonnes(p.ndvi) : p.ndvi, x: p.forest * 100 }));
+    let y0 = tonnes ? 1 : 0, y1 = tonnes ? 5 : 1;
+    if (!tonnes && pts.length) {
+        const ys = pts.map((p) => p.y);
+        y0 = Math.max(0, Math.floor((Math.min(...ys) - 0.02) * 20) / 20);
+        y1 = Math.min(1, Math.ceil((Math.max(...ys) + 0.02) * 20) / 20);
+        if (y1 - y0 < 0.1) y1 = y0 + 0.1;
+    }
+    const px = (x) => L + (x / 100) * (cssW - L - R);
+    const py = (y) => T + (1 - (y - y0) / (y1 - y0)) * (cssH - T - B);
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = '#666'; ctx.strokeStyle = '#e6e6e6'; ctx.lineWidth = 1;
+    for (let x = 0; x <= 100; x += 20) {
+        ctx.beginPath(); ctx.moveTo(px(x), T); ctx.lineTo(px(x), cssH - B); ctx.stroke();
+        ctx.textAlign = 'center'; ctx.fillText(`${x}%`, px(x), cssH - B + 15);
+    }
+    const step = tonnes ? 1 : (y1 - y0 > 0.5 ? 0.1 : 0.05);
+    for (let y = Math.ceil(y0 / step - 1e-9) * step; y <= y1 + 1e-9; y += step) {
+        ctx.beginPath(); ctx.moveTo(L, py(y)); ctx.lineTo(cssW - R, py(y)); ctx.stroke();
+        ctx.textAlign = 'right'; ctx.fillText(tonnes ? y.toFixed(0) : y.toFixed(2), L - 6, py(y) + 4);
+    }
+    ctx.fillStyle = '#333'; ctx.textAlign = 'center';
+    ctx.fillText('Forest cover of the grid cell (NLCD 2024)', L + (cssW - L - R) / 2, cssH - 8);
+    ctx.save(); ctx.translate(13, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.fillText(tonnes ? 'Yield (t/ha, indicative)' : 'Yield proxy (peak NDVI)', 0, 0); ctx.restore();
+    ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
+    for (const p of pts) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 3.5, 0, Math.PI * 2); ctx.fill(); }
+    // Least-squares trend line and r.
+    let stats = '';
+    if (pts.length >= 3) {
+        const n = pts.length, mx = pts.reduce((a, p) => a + p.x, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
+        let sxx = 0, sxy = 0, syy = 0;
+        for (const p of pts) { sxx += (p.x - mx) ** 2; sxy += (p.x - mx) * (p.y - my); syy += (p.y - my) ** 2; }
+        if (sxx > 0 && syy > 0) {
+            const slope = sxy / sxx, icpt = my - slope * mx, r = sxy / Math.sqrt(sxx * syy);
+            const xa = Math.min(...pts.map((p) => p.x)), xb = Math.max(...pts.map((p) => p.x));
+            ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(px(xa), py(slope * xa + icpt)); ctx.lineTo(px(xb), py(slope * xb + icpt)); ctx.stroke();
+            stats = ` · trend line r = ${r.toFixed(2)} (R² ${(r * r).toFixed(2)})`;
+        }
+    }
+    const label = gridSizeMeters === 1000 ? '1 km' : gridSizeMeters === 2000 ? '2 km' : 'BLM section';
+    ycNote.textContent = `${pts.length} fields in ${ycState.cells} ${label} cells` + stats
+        + (ycState.skipped ? ` · ${ycState.skipped} skipped (no cell or land-cover data)` : '')
+        + (ycState.pending ? ` · ${ycState.pending} loaded fields have no yield yet` : '');
+}
+
+async function openYieldChart() {
+    ycDialog.hidden = false;
+    const run = ++ycState.run;
+    ycState.points = []; ycState.cells = 0; ycState.skipped = 0;
+    drawYieldChart();
+    ycNote.textContent = 'Preparing…';
+    try {
+        await computeYieldForLoadedFields(null); // make sure every loaded field has its yield
+        if (run !== ycState.run) return;
+        await computeYieldForestPoints(run);
+        if (run === ycState.run) drawYieldChart();
+    } catch (e) {
+        console.error('Yield chart failed:', e);
+        if (run === ycState.run) ycNote.textContent = 'Could not build the chart (the land-cover or survey service did not respond)';
+    }
+}
+document.getElementById('yield-chart-button').addEventListener('click', openYieldChart);
+document.getElementById('yield-chart-close').addEventListener('click', () => { ycDialog.hidden = true; ycState.run++; });
+ycDialog.addEventListener('click', (e) => { if (e.target === ycDialog) { ycDialog.hidden = true; ycState.run++; } });
+window.addEventListener('resize', () => { if (!ycDialog.hidden) drawYieldChart(); });

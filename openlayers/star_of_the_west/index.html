@@ -65,15 +65,25 @@
       color: #666;
     }
 
+    #yield-units-button { padding: 2px 9px; border: 1px solid #999; border-radius: 10px; background: white; color: #444; font-size: 11px; cursor: pointer; }
+    #yield-units-button:disabled { opacity: 0.45; cursor: default; }
+    #yield-units-button.active { background: #2c4a6e; border-color: #2c4a6e; color: white; }
+    #yield-legend { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 11px; color: #666; }
+    #yield-legend[hidden] { display: none; }
+    #yield-legend .yield-legend-bar { width: 90px; height: 9px; border-radius: 2px; background: linear-gradient(to right, #d73027, #fc8d59, #fee08b, #d9ef8b, #91cf60, #1a9850); }
     #ndvi-site-info {
-      display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 2px 0 8px; padding: 6px 0 8px;
-      border-bottom: 1px solid #eee; font-size: 12.5px; color: #333;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 22px; align-items: start;
+      margin: 2px 0 10px; padding: 4px 0 10px; border-bottom: 1px solid #eee; color: #333;
     }
     #ndvi-site-info:empty { display: none; }
-    #ndvi-site-info .info-item { display: flex; align-items: baseline; gap: 6px; }
-    #ndvi-site-info .info-label { color: #777; }
-    #ndvi-site-info .ndvi-chip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15); align-self: center; }
+    /* Each attribute is a small caption over its value, so labels and values line up. */
+    #ndvi-site-info .info-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    #ndvi-site-info .info-label { color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    #ndvi-site-info .info-value { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; white-space: nowrap; }
+    #ndvi-site-info .info-value.crop { overflow: hidden; text-overflow: ellipsis; display: block; }
+    #ndvi-site-info .ndvi-chip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15); flex-shrink: 0; }
     #ndvi-site-info .info-year { color: #999; font-size: 11px; }
+    #ndvi-site-info .info-unit { color: #777; }
 
     #yield-info {
       position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, 0.35);
@@ -81,6 +91,19 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #yield-info[hidden] { display: none; }
+    #yield-chart-dialog {
+      position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, 0.35);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #yield-chart-dialog[hidden] { display: none; }
+    #yield-chart-dialog .info-card { position: relative; background: white; border-radius: 14px; box-shadow: 0 8px 32px rgba(0,0,0,.25); width: min(760px, 100%); padding: 20px 24px; color: #333; font-size: 14px; }
+    #yield-chart-dialog h2 { margin: 0 0 8px; font-size: 18px; }
+    #yield-chart-canvas { width: 100%; height: 400px; display: block; }
+    #yield-chart-note { margin-top: 6px; font-size: 12px; color: #666; }
+    #yield-chart-close { position: absolute; top: 8px; right: 12px; border: none; background: none; font-size: 24px; line-height: 1; color: #777; cursor: pointer; }
+    #yield-chart-button { padding: 2px 9px; border: 1px solid #999; border-radius: 10px; background: white; color: #444; font-size: 11px; cursor: pointer; }
+    #yield-chart-button:disabled { opacity: 0.45; cursor: default; }
     #yield-info .info-card {
       background: white; border-radius: 14px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
       max-width: 560px; max-height: 85vh; overflow-y: auto; padding: 22px 28px; color: #333;
@@ -141,19 +164,35 @@
     }
     #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
     #grid-selector label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+    #grid-selector .info-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border: 1px solid #999; border-radius: 50%; font-size: 10px; font-weight: 600; color: #555; cursor: help; vertical-align: 1px; }
+    #grid-selector .info-tip .info-tip-text { display: none; position: absolute; left: -6px; top: 22px; width: 230px; padding: 8px 10px; background: #333; color: white; border-radius: 6px; font-size: 11px; font-weight: 400; line-height: 1.4; z-index: 30; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+    #grid-selector .info-tip:hover .info-tip-text, #grid-selector .info-tip:focus .info-tip-text { display: block; }
+    /* Grid size: a line with four snap markers (None, 1/2 mile, 1 km, 2 km). */
+    #grid-slider { --thumb: 14px; width: 190px; margin: 4px 0 2px; }
+    #grid-slider .gs-wrap { position: relative; height: 18px; }
+    #grid-slider .gs-line { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 8px; height: 2px; background: #c8c8c8; border-radius: 1px; }
+    #grid-slider .gs-dot, #grid-slider .gs-labels button { position: absolute; left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--i) / 3); transform: translateX(-50%); }
+    #grid-slider .gs-dot { top: 5px; width: 8px; height: 8px; border-radius: 50%; background: #9a9a9a; }
+    #grid-slider input[type="range"] { position: absolute; inset: 0; width: 100%; height: 18px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+    #grid-slider input[type="range"]::-webkit-slider-runnable-track { background: transparent; height: 18px; }
+    #grid-slider input[type="range"]::-moz-range-track { background: transparent; height: 18px; }
+    #grid-slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: 2px; border-radius: 50%; background: #6b9b5e; border: 2px solid white; box-shadow: 0 0 2px rgba(0,0,0,0.5); }
+    #grid-slider input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: #6b9b5e; border: 2px solid white; box-shadow: 0 0 2px rgba(0,0,0,0.5); }
+    #grid-slider .gs-labels { position: relative; height: 16px; }
+    #grid-slider .gs-labels button { top: 0; border: none; background: none; padding: 0; font: inherit; font-size: 11px; color: #555; cursor: pointer; white-space: nowrap; }
+    #grid-slider .gs-labels button.active { color: #222; font-weight: 600; }
     #grid-selector #grid-note { color: #b3261e; font-size: 12px; margin-top: 4px; }
 
     #ndvi-panel {
       display: none;
       position: absolute;
       bottom: 20px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 20px;
       width: 460px;
       max-width: calc(100vw - 40px);
       background: white;
       border-radius: 10px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.25), 0 3px 12px rgba(0, 0, 0, 0.12);
       padding: 14px 18px 10px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       z-index: 10;
@@ -168,13 +207,25 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 6px;
+      /* Coloured title bar that runs to the panel's edges. */
+      margin: -14px -18px 8px;
+      padding: 10px 14px 10px 18px;
+      background: #2c4a6e;
+      border-radius: 10px 10px 0 0;
     }
 
     #ndvi-panel-title {
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
-      color: #222;
+      color: white;
+    }
+    #ndvi-panel-title .panel-title-id {
+      margin-left: 8px;
+      padding: 1px 7px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.18);
+      font-size: 11px;
+      font-weight: 500;
     }
 
     #ndvi-panel-close {
@@ -182,13 +233,13 @@
       background: none;
       font-size: 18px;
       line-height: 1;
-      color: #888;
+      color: rgba(255, 255, 255, 0.8);
       cursor: pointer;
       padding: 2px;
     }
 
     #ndvi-panel-close:hover {
-      color: #333;
+      color: white;
     }
 
     #ndvi-panel-header-buttons {
@@ -241,6 +292,22 @@
       column-gap: 16px;
       row-gap: 10px;
       align-items: start;
+    }
+
+
+    .ndvi-settings-col { display: flex; flex-direction: column; gap: 10px; }
+    #ndvi-settings-panel { width: 440px; max-height: 75vh; overflow-y: auto; }
+    /* Subtle slim slider for "Dim outside field". */
+    #ndvi-settings-dim, .ndvi-settings-slim {
+      -webkit-appearance: none; appearance: none; width: 90px; height: 3px; border-radius: 2px;
+      background: #d4d4d4; outline: none; margin: 6px 0;
+    }
+    #ndvi-settings-dim::-webkit-slider-thumb, .ndvi-settings-slim::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: #6b9b5e; border: none; cursor: pointer; }
+    #ndvi-settings-dim::-moz-range-thumb, .ndvi-settings-slim::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: #6b9b5e; border: none; cursor: pointer; }
+    #ndvi-settings-advanced { grid-column: 1 / -1; border-top: 1px solid #eee; padding-top: 6px; }
+    #ndvi-settings-advanced summary { cursor: pointer; color: #666; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 10px; }
+    #ndvi-settings-advanced .ndvi-settings-advanced-grid {
+      display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 10px; margin-top: 8px; align-items: start;
     }
 
     #ndvi-settings-close {
@@ -515,7 +582,7 @@
       align-items: center;
       gap: 6px;
       font-size: 11px;
-      color: #888;
+      color: rgba(255, 255, 255, 0.8);
     }
 
     #ndvi-layer-loading.visible {
@@ -544,7 +611,7 @@
     #ndvi-legend-date {
       font-size: 13px;
       font-weight: 600;
-      color: #222;
+      color: white;
       margin-right: 6px;
     }
 
@@ -560,11 +627,21 @@
   <div class="map" id="map"></div>
   <div id="build-version"></div>
   <div id="grid-selector">
-    <div class="grid-title">Grid</div>
-    <label><input type="radio" name="grid-size" value="0" checked> None</label>
-    <label><input type="radio" name="grid-size" value="804.672"> ½ mile</label>
-    <label><input type="radio" name="grid-size" value="1000"> 1 km</label>
-    <label><input type="radio" name="grid-size" value="2000"> 2 km</label>
+    <div class="grid-title">Grid
+      <span class="info-tip" tabindex="0" aria-label="About the BLM grid">i
+        <span class="info-tip-text"><b>BLM</b> is the US Public Land Survey grid: sections, about one mile square, from the Bureau of Land Management's public survey data. Its lines follow the real survey lines that roads and field boundaries are laid out on, so it lines up with fields on the ground. US coverage only.</span>
+      </span>
+    </div>
+    <div id="grid-slider">
+      <div class="gs-wrap">
+        <span class="gs-line"></span>
+        <span class="gs-dot" style="--i:0"></span><span class="gs-dot" style="--i:1"></span><span class="gs-dot" style="--i:2"></span><span class="gs-dot" style="--i:3"></span>
+        <input type="range" id="grid-size-slider" min="0" max="3" step="1" value="0" aria-label="Grid size">
+      </div>
+      <div class="gs-labels">
+        <button type="button" data-i="0" style="--i:0">None</button><button type="button" data-i="1" style="--i:1">1 km</button><button type="button" data-i="2" style="--i:2">2 km</button><button type="button" data-i="3" style="--i:3">BLM</button>
+      </div>
+    </div>
     <div id="grid-note" hidden>Zoom in to see this grid</div>
 
     <div class="grid-title" style="margin-top:8px">Colour grid cells by</div>
@@ -587,10 +664,27 @@
         <button type="button" id="yield-info-button" title="About the yield proxy" aria-label="About the yield proxy"
           style="margin-left:2px;width:18px;height:18px;padding:0;border:1px solid #999;border-radius:50%;background:white;color:#555;font-size:11px;font-weight:600;line-height:1;cursor:pointer">i</button>
       </label>
+      <div id="yield-tools" style="padding-left:44px;margin-top:2px">
+        <button type="button" id="yield-units-button" disabled title="Show yield in tonnes per hectare on a 1 to 5 scale">Show as t/ha</button>
+        <button type="button" id="yield-chart-button" disabled title="Plot every field's yield proxy against the forest cover of its grid cell">Yield vs forest chart</button>
+        <div id="yield-legend" hidden>
+          <span>1</span><span class="yield-legend-bar"></span><span>5 t/ha</span>
+        </div>
+      </div>
+      <div id="yield-note" hidden style="padding-left:44px;font-size:11px;color:#888"></div>
     </div>
     <label><input type="checkbox" id="nlcd-toggle"> NLCD land cover 2024</label>
     <label style="padding-left:22px"><input type="checkbox" id="nlcd-forest-only"> Forest classes only</label>
     <label id="nlcd-opacity-row" style="padding-left:22px"><input type="range" id="nlcd-opacity" min="0" max="100" value="75" style="width:90px"> <span id="nlcd-opacity-value">75</span>%</label>
+  </div>
+
+  <div id="yield-chart-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="yield-chart-title">
+    <div class="info-card">
+      <button type="button" id="yield-chart-close" aria-label="Close">&times;</button>
+      <h2 id="yield-chart-title">Yield proxy vs forest cover</h2>
+      <canvas id="yield-chart-canvas"></canvas>
+      <div id="yield-chart-note"></div>
+    </div>
   </div>
 
   <div id="yield-info" hidden role="dialog" aria-modal="true" aria-labelledby="yield-info-title">
@@ -605,6 +699,9 @@
         <li>The field's value is the highest of those per-date values across all years, which is the highest point on its NDVI chart. The year it occurs in is shown next to it. The map colours run from red (low) to green (high).</li>
       </ol>
       <p>Fields outside the area covered by the data cube have no value.</p>
+
+      <h3>The t/ha view</h3>
+      <p>The <b>Show as t/ha</b> button re-expresses the proxy in tonnes per hectare on the 1 to 5 t/ha scale used on the project's yield slides, and adds a total (t/ha &times; site area) to the farm panel. It is a straight-line stretch: a peak NDVI of 0.60 is shown as 1 t/ha and 0.95 as 5 t/ha, with values outside that range clipped. This is only an indicative scale to compare fields, <b>not</b> a calibration against measured yields, so treat the tonnes as relative until it is calibrated with real harvest data.</p>
 
       <h3>What it does not take into account</h3>
       <ul>
@@ -661,6 +758,7 @@
     </div>
     <div id="ndvi-settings-panel" hidden>
       <button id="ndvi-settings-close" type="button" title="Close settings" aria-label="Close settings">&times;</button>
+      <div class="ndvi-settings-col">
       <div class="ndvi-settings-group">
         <div class="ndvi-settings-label">Chart</div>
         <label class="ndvi-settings-row">
@@ -670,17 +768,6 @@
         <label class="ndvi-settings-row">
           <input type="radio" name="ndvi-view-mode" value="timeline">
           <span>Continuous timeline</span>
-        </label>
-      </div>
-      <div class="ndvi-settings-group">
-        <div class="ndvi-settings-label">Map layer</div>
-        <label class="ndvi-settings-row">
-          <input type="radio" name="ndvi-layer-mode" value="ndvi" checked>
-          <span>NDVI (default)</span>
-        </label>
-        <label class="ndvi-settings-row">
-          <input type="radio" name="ndvi-layer-mode" value="rgb">
-          <span>Visible (true color)</span>
         </label>
       </div>
       <div class="ndvi-settings-group">
@@ -694,6 +781,38 @@
           <span>Cumulative per year</span>
         </label>
       </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Imagery layer</div>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="ndvi" checked>
+          <span>NDVI (default)</span>
+        </label>
+        <label class="ndvi-settings-row">
+          <input type="radio" name="ndvi-layer-mode" value="rgb">
+          <span>Visible (true color)</span>
+        </label>
+      </div>
+      </div>
+      <div class="ndvi-settings-col">
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Cloud threshold</div>
+        <label class="ndvi-settings-row" title="Scenes with more than this share of cloud-masked pixels are left out of the chart and the yield proxy">
+          <input type="range" id="ndvi-settings-cloud" class="ndvi-settings-slim" min="0" max="100" value="50">
+          <span>max <span id="ndvi-settings-cloud-value">50</span>%</span>
+        </label>
+        <div id="ndvi-settings-cloud-count" style="color:#888;font-size:10px;margin-top:2px"></div>
+      </div>
+      <div class="ndvi-settings-group">
+        <div class="ndvi-settings-label">Dim outside field</div>
+        <label class="ndvi-settings-row">
+          <input type="range" id="ndvi-settings-dim" min="0" max="100" value="10">
+          <span><span id="ndvi-settings-dim-value">10</span>%</span>
+        </label>
+      </div>
+      </div>
+      <details id="ndvi-settings-advanced">
+        <summary>Advanced settings</summary>
+        <div class="ndvi-settings-advanced-grid">
       <div class="ndvi-settings-group">
         <div class="ndvi-settings-label">Interpolation</div>
         <label class="ndvi-settings-row">
@@ -727,6 +846,8 @@
           <label>Max <input type="number" id="ndvi-settings-ymax" step="0.05"></label>
         </div>
       </div>
+        </div>
+      </details>
     </div>
     <div id="ndvi-panel-footer">
       <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
