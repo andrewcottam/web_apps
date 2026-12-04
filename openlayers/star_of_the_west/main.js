@@ -3158,9 +3158,8 @@ function renderReforestPanel(el, head, message) {
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Proposed planting', num(plant.ha), 'Planted on the lowest-yield plantable land first')
         + row('yield', rgb(yieldRampColour(0.5)), 'Yield', grad, 'Multi-year mean of each year’s peak NDVI, smoothed over about 60 m')
         + '</div></div>'
-        + `<div class="cd-stats"><div title="Share of the cell’s production from plantable land that is given up by planting these blocks"><span class="info-label">Production given up</span><b>${plant.lostPct.toFixed(1)}</b><span class="info-unit">%</span></div>`
-        + `<div title="What it would cost if the same area were planted evenly across the plantable land"><span class="info-label">If planted evenly</span><b>${plant.evenPct.toFixed(1)}</b><span class="info-unit">%</span></div></div>`
-        + `<div class="cd-msg">${short ? `<div class="cd-verdict bad">Not enough plantable land: ${fmtHa(plant.needHa)} ha needed, ${fmtHa(plant.plantableHa)} ha available</div>` : ''}</div>`;
+        + `<div class="cd-msg">${short ? `<div class="cd-verdict bad">Not enough plantable land: ${fmtHa(plant.needHa)} ha needed, ${fmtHa(plant.plantableHa)} ha available</div>` : `<div class="cd-stats"><div title="Share of the cell’s production from plantable land that is given up by planting these blocks"><span class="info-label">Production given up</span><b>${plant.lostPct.toFixed(1)}</b><span class="info-unit">%</span></div>`
+        + `<div title="What it would cost if the same area were planted evenly across the plantable land"><span class="info-label">If planted evenly</span><b>${plant.evenPct.toFixed(1)}</b><span class="info-unit">%</span></div></div>`}</div>`;
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
