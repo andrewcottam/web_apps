@@ -409,6 +409,8 @@ function storeFieldYield(feature, result) {
 function updateYieldReadout(feature) {
     const titleEl = document.getElementById('ndvi-panel-title');
     const infoEl = document.getElementById('ndvi-site-info');
+    // A grid cell owns the header while it is open: clearing a farm selection must not wipe the cell statistics.
+    if (!feature && document.getElementById('ndvi-panel').classList.contains('cell-mode')) return;
     if (!feature) { titleEl.textContent = 'NDVI timeseries'; infoEl.innerHTML = ''; return; }
     const fieldId = feature.get('FIELD_ID');
     titleEl.innerHTML = escapeHtml(String(feature.get('FARM_NAME') || feature.get('FIELD_NAME') || 'Field'))
@@ -2343,8 +2345,9 @@ function drawChart() {
             </label>
         `).join('');
 
-    const legend = timeline ? '<div class="ndvi-legend-spacer"></div>' : `
-        <div class="ndvi-legend-list">
+    // The timeline keeps the (invisible) legend so the chart is exactly the same width, and so the same height, in both views.
+    const legend = `
+        <div class="ndvi-legend-list"${timeline ? ' style="visibility:hidden;pointer-events:none" inert aria-hidden="true"' : ''}>
             <label class="ndvi-year-toggle ndvi-year-toggle-all">
                 <input type="checkbox" id="ndvi-year-toggle-all-checkbox" checked>
                 <span>All</span>
@@ -2856,7 +2859,6 @@ function designShowDefaults(step) {
     const off = { forest: false, excluded: false, plantable: false, planted: false, yield: false, belts: false, shelter: false };
     if (step === 'reforest') return { ...off, yield: true };
     if (step === 'shelter') return { ...off, belts: true, shelter: true };
-    if (step === 'summary') return { ...off, forest: true, excluded: true, planted: true };
     if (step === 'edit') return { ...off, forest: true, excluded: true, planted: true, plantable: true };
     return { ...off, forest: true, excluded: true, planted: true };
 }
@@ -2952,21 +2954,23 @@ function drawShelterCanvas(d, sh, show) {
                 if (m > 0.02) {
                     const t = x * sh.dx * sh.ux + (d.H - y) * sh.dy * sh.uy;
                     const rr = (((t - sh.off) % spacing) + spacing) % spacing;
-                    if (show.belts) {
-                        const cov = Math.min(1, Math.max(0, Math.min(rr, sh.beltW - rr) / aa + 0.5)) * smooth(0.4, 0.6, m);
-                        if (cov > 0) {
-                            const ba = 235 * cov;
-                            r = (255 * ba + r * (255 - ba)) / 255 | 0; g = (109 * ba + g * (255 - ba)) / 255 | 0; b = (0 * ba + b * (255 - ba)) / 255 | 0; a = Math.max(a, ba);
-                        }
-                    }
                     if (show.shelter && rr >= sh.beltW) {
                         const bf = sh.benefitAt(x, y);
                         if (bf > 0) {
-                            const al = (90 + 150 * bf) * m;
-                            const cr = 190 - 190 * bf, cg = 245 - 40 * bf, cb = 255;
+                            const al = (45 + 120 * bf) * m;
+                            const cr = 205 - 115 * bf, cg = 238 - 38 * bf, cb = 255;
                             const na = al + a * (1 - al / 255);
                             r = (cr * al + r * a * (1 - al / 255)) / (na || 1) | 0; g = (cg * al + g * a * (1 - al / 255)) / (na || 1) | 0; b = (cb * al + b * a * (1 - al / 255)) / (na || 1) | 0; a = na;
                         }
+                    }
+                    if (show.belts) {
+                        // A belt is an orange line with a thin white casing so it reads on both dark forest and pale shelter.
+                        const dd = Math.min(Math.abs(rr - sh.beltW / 2), spacing - Math.abs(rr - sh.beltW / 2));
+                        const mm = smooth(0.4, 0.6, m), cw = aa * 1.5;
+                        const cc = Math.min(1, Math.max(0, (sh.beltW / 2 + cw - dd) / aa + 0.5)) * mm;
+                        const cov = Math.min(1, Math.max(0, (sh.beltW / 2 - dd) / aa + 0.5)) * mm;
+                        if (cc > 0) { const ca = 215 * cc; r = (255 * ca + r * (255 - ca)) / 255 | 0; g = (255 * ca + g * (255 - ca)) / 255 | 0; b = (255 * ca + b * (255 - ca)) / 255 | 0; a = Math.max(a, ca); }
+                        if (cov > 0) { const ba = 245 * cov; r = (255 * ba + r * (255 - ba)) / 255 | 0; g = (120 * ba + g * (255 - ba)) / 255 | 0; b = (0 * ba + b * (255 - ba)) / 255 | 0; a = Math.max(a, ba); }
                     }
                 }
             }
@@ -2990,7 +2994,7 @@ function renderDesignLayer() {
     const { show, wetlandsExcluded } = designState;
     const reforest = designState.step === 'reforest';
     const shelterStep = designState.step === 'shelter';
-    const editStep = (designState.step === 'edit' || designState.step === 'summary') && designState.edit;
+    const editStep = designState.step === 'edit' && designState.edit;
     const sh = designState.shelter;
     let yLo = 0, yHi = 1;
     if (reforest && show.yield && designState.yield) { [yLo, yHi] = designState.yield.range; }
@@ -3012,7 +3016,7 @@ function renderDesignLayer() {
             else if (sh && sh.belts[i] && show.belts) { col = [255, 109, 0]; alpha = 235; }
             else if (sh && show.shelter && sh.benefit[i] > 0) {
                 const b = sh.benefit[i];
-                col = [Math.round(190 - 190 * b), Math.round(245 - 40 * b), 255];
+                col = [Math.round(205 - 115 * b), Math.round(238 - 38 * b), 255];
                 alpha = 200;
             } else if ((c === DC.WATER || c === DC.DEVELOPED || c === DC.WETLAND) && show.excluded) col = DESIGN_COLOURS.unsuitable;
             else if (c === DC.PLANTABLE && show.plantable) col = DESIGN_COLOURS.plantable;
@@ -3243,7 +3247,7 @@ async function ensureShelter() {
     const token = designState.token;
     if (!designState.data) return;
     if (!designState.yield) await ensureDesignYield();
-    if (token !== designState.token || (designState.step !== 'shelter' && designState.step !== 'edit' && designState.step !== 'summary')) return;
+    if (token !== designState.token || (designState.step !== 'shelter' && designState.step !== 'edit')) return;
     if (!designState.wind) {
         renderDesignPanel('Reading the prevailing wind…');
         const [minLon, minLat, maxLon, maxLat] = designState.data.bbox;
@@ -3259,6 +3263,10 @@ async function ensureShelter() {
 }
 
 // Bottom line of the design box: a hairline, then any info icons (hover for the explanation), then the text.
+// Shown while the design data loads: a blank white box the same height as the loaded panel, with a spinner, so the panel never jumps.
+function loadingNote(text) {
+    return `<div class="cd-loading"><span class="cd-spinner"></span><span>${escapeHtml(text)}</span></div>`;
+}
 function designStrip(text, tips = [], bad = false) {
     const icons = tips.map(([label, tip]) => `<span class="cd-help" title="${label}: ${tip}">i</span>`).join('');
     return `<div class="cd-msg">${bad ? `<div class="cd-verdict bad">${text}</div>` : `<div class="cd-windnote">${icons}<span>${text}</span></div>`}</div>`;
@@ -3276,12 +3284,12 @@ function renderDesignPanel(message) {
     // Same chevron step bar as the optimizer; only the baseline is built so far, the rest are placeholders.
     // The second step is Reforest, or Deforest when the cell is already above the optimum forest cover.
     const above = d ? ((reforestTarget() / 100) * designAreas(d, true).total - designAreas(d, true).forest) < 0 : false;
-    const STEPS = ['Baseline', above ? 'Deforest' : 'Reforest', 'Shelter belts', 'Edit', 'Summary'];
-    const act = designState.step === 'summary' ? 4 : designState.step === 'edit' ? 3 : designState.step === 'shelter' ? 2 : designState.step === 'reforest' ? 1 : 0;
+    const STEPS = ['Baseline', above ? 'Deforest' : 'Reforest', 'Shelter belts', 'Finalise'];
+    const act = designState.step === 'edit' ? 3 : designState.step === 'shelter' ? 2 : designState.step === 'reforest' ? 1 : 0;
     const head = '<div id="cd-steps" class="yc-steps">' + STEPS.map((n, k) => `<button type="button" class="yc-step${k === act ? ' active' : k < act ? ' done' : ''}" data-step="${k}">${n}</button>`).join('') + '</div>';
     const bindSteps = () => el.querySelectorAll('.yc-step[data-step]').forEach((b) => b.addEventListener('click', () => {
         const k = Number(b.dataset.step);
-        const want = ['baseline', 'reforest', 'shelter', 'edit', 'summary'][k];
+        const want = ['baseline', 'reforest', 'shelter', 'edit'][k];
         if (want === designState.step) return;
         // Each step keeps its own layer toggles.
         designState.showBy[designState.step] = designState.show;
@@ -3290,12 +3298,12 @@ function renderDesignPanel(message) {
         renderDesignLayer();
         renderDesignPanel();
         if (want === 'reforest') ensureDesignYield();
-        if (want === 'shelter' || want === 'edit' || want === 'summary') ensureShelter();
+        if (want === 'shelter' || want === 'edit') ensureShelter();
     }));
-    if (!d) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading land cover…')}</div>`; bindSteps(); return; }
+    if (!d) { el.innerHTML = head + `${loadingNote(message || 'Reading land cover…')}`; bindSteps(); return; }
     if (designState.step === 'reforest') { renderReforestPanel(el, head, message); bindSteps(); return; }
     if (designState.step === 'shelter') { renderShelterPanel(el, head, message); bindSteps(); return; }
-    if (designState.step === 'edit' || designState.step === 'summary') { renderEditPanel(el, head, message); bindSteps(); return; }
+    if (designState.step === 'edit') { renderEditPanel(el, head, message); bindSteps(); return; }
     const a = designAreas(d, designState.wetlandsExcluded);
     const target = reforestTarget();
     const ia = intAreas(a, target);
@@ -3336,7 +3344,7 @@ function renderDesignPanel(message) {
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', excludedHa, 'Land that cannot be reforested: open water, developed land (buildings, roads, urban areas) and wetlands (NLCD classes 11, 12, 21, 22, 23, 24, 90, 95)')
         + '</div></div>'
         // Reserved message line: empty normally, so the layout never jumps when the design runs short of land.
-        + (needHa > ia.P ? designStrip(`Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('A summary of the situation as it is now'));
+        + (needHa > ia.P ? designStrip(`Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('A summary of the situation as it is now', [['Green hatching', `The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the ${Math.round(target)}% forest cover target.`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3351,7 +3359,7 @@ function renderShelterPanel(el, head, message) {
     const a = designAreas(d, true);
     const target = reforestTarget();
     if ((target / 100) * a.total - a.forest < 0) { el.innerHTML = head + '<div class="cd-note">This cell is above the optimum forest cover, so there is nothing to plant. Shelter belts for this case are still to come.</div>'; return; }
-    if (!designState.yield || !designState.wind) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading NDVI and the prevailing wind…')}</div>`; return; }
+    if (!designState.yield || !designState.wind) { el.innerHTML = head + `${loadingNote(message || 'Reading NDVI and the prevailing wind…')}`; return; }
     const plant = designState.plant = computePlanting();
     const wind = designState.wind;
     const sh = designState.shelter = computeShelter(d, plant, wind.from);
@@ -3364,7 +3372,7 @@ function renderShelterPanel(el, head, message) {
     const remaining = Math.max(0, ia.P - reforestHa - beltHa);
     const rgb = (c) => `rgb(${c.join(',')})`;
     const BELT = [255, 109, 0];
-    const ramp = `linear-gradient(90deg, rgb(190,245,255), rgb(0,205,255))`;
+    const ramp = `linear-gradient(90deg, rgb(205,238,255), rgb(90,200,255))`;
     const row = (key, swatch, label, valHtml, tip, cls = '') => `<div class="cd-row${cls}"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${key === 'shelter' ? ' grad' : ''}${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch};--g:${ramp}" aria-label="Show ${key} on the map"></button><span class="cd-lab">${label}</span>${valHtml}</div>`;
     const num = (v) => `<span class="cd-val">${fmtHa(v)} ha</span><span class="cd-pct">${pct(v)}</span>`;
     const grad = `<span class="cd-val"><span class="cd-grad" style="background:${ramp}"></span></span><span class="cd-pct cd-ramp-note">${Math.round(sh.shelteredPct)}% sheltered</span>`;
@@ -3382,8 +3390,6 @@ function renderShelterPanel(el, head, message) {
     const windText = wind.assumed
         ? `Wind data unavailable, assuming from the west`
         : `Prevailing wind from the ${compassName(wind.from)} (${Math.round(wind.from)}°)`;
-    const placeTip = `How the belts are placed. 1) Only land that is still plantable after the reforestation is used; existing forest, reforestation blocks, water, buildings and wetlands are left alone. 2) The prevailing wind direction comes from weather records for 2019-2023. 3) Straight rows of trees are laid across the wind, ${Math.round(sh.spacing)} m apart (${SHELTER.spacingH} tree heights, assuming ${SHELTER.treeH} m trees), each one pixel (30 m) wide. 4) The set of rows is slid sideways to the position that puts the most belt on plantable land. A belt is only drawn where there is plantable land, so it breaks where there isn't any. Belts are in addition to the reforestation.`;
-    const benefitTip = `How well each part of the remaining cropland is protected from the prevailing wind: darkest right behind a belt, forest edge or reforestation block, fading to nothing about ${Math.round(sh.reach)} m downwind (${SHELTER.reachH} tree heights). Sheltered = at least ${Math.round(SHELTER.benefitCut * 100)}% of the full benefit. Wind from Open-Meteo history 2019-2023 (speed-weighted mean direction).`;
     el.innerHTML = head
         + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, reforestation, shelter belts, plantable land left and unsuitable land">${pie}</svg><div class="cd-table">`
         + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', num(ia.F), 'Existing forest')
@@ -3391,9 +3397,9 @@ function renderShelterPanel(el, head, message) {
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', num(ia.U), 'Open water, developed land and wetlands: never planted')
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Reforestation', num(reforestHa), 'Planted on the lowest-yield plantable land first')
         + row('belts', rgb(BELT), 'Shelter belts', num(beltHa), '')
-        + row('shelter', rgb([0, 205, 255]), 'Shelter', grad, '', ' cd-row-sep')
+        + row('shelter', rgb([90, 200, 255]), 'Shelter', grad, '', ' cd-row-sep')
         + '</div></div>'
-        + designStrip(windText, [['Shelter belts', placeTip], ['Shelter', benefitTip]]);
+        + designStrip(windText, [['Shelter belts', `Rows of trees (orange) planted across the prevailing wind, ${Math.round(sh.spacing)} m apart, on plantable land only. They slow the wind, so the crops behind them (blue, up to about ${Math.round(sh.reach)} m downwind) are sheltered: less wind erosion and better water retention.`]]);
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3406,7 +3412,7 @@ function renderReforestPanel(el, head, message) {
     const a = designAreas(d, true);
     const target = reforestTarget();
     if ((target / 100) * a.total - a.forest < 0) { el.innerHTML = head + '<div class="cd-note">This cell is above the optimum forest cover, so it needs deforestation rather than planting. That step is still to come.</div>'; return; }
-    if (!designState.yield) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading NDVI to find the lowest-yield land…')}</div>`; return; }
+    if (!designState.yield) { el.innerHTML = head + `${loadingNote(message || 'Reading NDVI to find the lowest-yield land…')}`; return; }
     const plant = designState.plant = computePlanting();
     renderDesignLayer();
     const ia = intAreas(a, target);
@@ -3453,7 +3459,7 @@ function renderEditPanel(el, head, message) {
     const a = designAreas(d, true);
     const target = reforestTarget();
     if ((target / 100) * a.total - a.forest < 0) { el.innerHTML = head + '<div class="cd-note">This cell is above the optimum forest cover, so there is nothing to plant or edit here.</div>'; return; }
-    if (!designState.yield || !designState.wind) { el.innerHTML = head + `<div class="cd-note">${escapeHtml(message || 'Reading NDVI and the prevailing wind…')}</div>`; return; }
+    if (!designState.yield || !designState.wind) { el.innerHTML = head + `${loadingNote(message || 'Reading NDVI and the prevailing wind…')}`; return; }
     if (!designState.edit || designState.edit.target !== target) {
         const plant = designState.plant = computePlanting();
         const sh = designState.shelter = computeShelter(d, plant, designState.wind.from);
@@ -3490,13 +3496,19 @@ function renderEditPanel(el, head, message) {
         ang = a1;
         return `<path d="M ${C} ${C} L ${pt(a0)} A ${R} ${R} 0 ${f > 0.5 ? 1 : 0} 1 ${pt(a1)} Z" fill="${rgb(col)}" stroke="white" stroke-width="1.5">${tip}</path>`;
     }).join('');
-    const seg = (attr, val, label, on) => `<button type="button" class="cd-seg${on ? ' on' : ''}" data-${attr}="${val}">${label}</button>`;
-    const isSummary = designState.step === 'summary';
-    const tools = isSummary ? `<div class="cd-row cd-row-sep cd-tools"><button type="button" class="cd-seg on" data-export="1" title="Download the final design as GeoJSON">Export GeoJSON</button></div>` : `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'Add trees', ed.mode === 'add')}${seg('mode', 'remove', 'Remove', ed.mode === 'remove')}<span class="cd-tools-gap"></span>${seg('brush', '0', 'S', ed.brush === 0)}${seg('brush', '1', 'M', ed.brush === 1)}${seg('brush', '2', 'L', ed.brush === 2)}<button type="button" class="cd-seg" data-reset="1" title="Go back to the reforestation and shelter belts plan">Reset</button></div>`;
-    const diff = cover - Math.round(target);
-    const status = `Forest cover ${cover}% (${diff >= 0 ? '+' : ''}${diff}% vs ${Math.round(target)}% target) · ${lostPct}% of plantable yield given up`;
-    const help = 'Paint on the map: choose Add trees or Remove, pick a brush size (S, M or L) and click or drag across the cell. Trees can only be added on plantable land; existing forest, water, buildings and wetlands cannot be changed. Reset returns to the reforestation and shelter belt plan. The yield given up is the share of the cell’s plantable-land yield (NDVI proxy) that is under trees.';
-    const summaryText = `Final: ${cover}% forest cover (target ${Math.round(target)}%) · ${lostPct}% yield given up`;
+    const svg = (inner) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+    const ICON = {
+        add: svg('<path d="M8 3v10M3 8h10"/>'),
+        remove: svg('<path d="M3 8h10"/>'),
+        0: svg('<circle cx="8" cy="8" r="3"/>'),
+        1: svg('<circle cx="8" cy="8" r="2.5"/><circle cx="8" cy="8" r="5.5"/>'),
+        2: svg('<circle cx="8" cy="8" r="1.8"/><circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="7.2"/>'),
+        export: svg('<path d="M8 2.5v8M4.8 7.6L8 10.8l3.2-3.2M3 13h10"/>'),
+        reset: svg('<path d="M9.2 3.3l3.5 3.5a1 1 0 010 1.4L8.4 12.5H5.6L3.3 10.2a1 1 0 010-1.4l4.5-4.5a1 1 0 011.4 0z"/><path d="M5.6 6.9l4.1 4.1M7.5 13.5h6.5"/>'),
+    };
+    const seg = (attr, val, icon, on, tip) => `<button type="button" class="cd-seg ico${on ? ' on' : ''}" data-${attr}="${val}" title="${tip}" aria-label="${tip}">${ICON[icon]}</button>`;
+    const tools = `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'add', ed.mode === 'add', 'Add trees')}${seg('mode', 'remove', 'remove', ed.mode === 'remove', 'Remove trees')}<span class="cd-tools-gap"></span>${seg('brush', '0', 0, ed.brush === 0, 'Small brush')}${seg('brush', '1', 1, ed.brush === 1, 'Medium brush')}${seg('brush', '2', 2, ed.brush === 2, 'Large brush')}<span class="cd-tools-gap"></span>${seg('reset', '1', 'reset', false, 'Rub out my edits: back to the reforestation and shelter belts plan')}<span class="cd-tools-gap"></span>${seg('export', '1', 'export', false, 'Export the design as GeoJSON')}</div>`;
+    const help = 'Paint on the map: choose the plus (add trees) or minus (remove trees) button, pick a small, medium or large brush and click or drag across the cell. Trees can only be added on plantable land; existing forest, water, buildings and wetlands cannot be changed. The rubber button returns to the reforestation and shelter belt plan, and the download button exports the final design (the tree areas plus the cell totals) as GeoJSON. The yield given up is the share of the cell’s plantable-land yield (NDVI proxy) that is under trees.';
     el.innerHTML = head
         + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, trees, plantable land left and unsuitable land">${pie}</svg><div class="cd-table">`
         + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', 'Existing forest') + num(ia.F)
@@ -3505,7 +3517,7 @@ function renderEditPanel(el, head, message) {
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Trees', 'Reforestation, shelter belts and anything you have painted') + num(treeHa)
         + tools
         + '</div></div>'
-        + (isSummary ? designStrip(summaryText, [['Summary', 'The final design for this cell: existing forest plus the trees from the reforestation, shelter belts and your edits. Export GeoJSON downloads the tree areas (one polygon per row of 30 m pixels) with the cell totals as properties.']]) : designStrip(status, [['Edit', help]]));
+        + designStrip('Edit the trees by hand, then export your final design as GeoJSON', [['Finalise', help]]);
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3513,7 +3525,6 @@ function renderEditPanel(el, head, message) {
     }));
     const ex = el.querySelector('[data-export]');
     if (ex) ex.addEventListener('click', () => exportDesignGeoJSON({ cover, treeHa, lostPct, target }));
-    if (isSummary) return;
     el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { ed.mode = b.dataset.mode; renderDesignPanel(); }));
     el.querySelectorAll('[data-brush]').forEach((b) => b.addEventListener('click', () => { ed.brush = Number(b.dataset.brush); renderDesignPanel(); }));
     el.querySelector('[data-reset]').addEventListener('click', () => { ed.trees.set(ed.start); renderDesignLayer(); renderDesignPanel(); });
@@ -3643,6 +3654,8 @@ document.getElementById('reforest-target').addEventListener('input', () => {
 document.getElementById('cell-zoom-button').addEventListener('click', () => {
     if (!cellState.ring) return;
     cellState.zoomed = true; // drop the yellow wash now we're in the cell
+    const farmsToggle = document.getElementById('farms-toggle'); // farm boundaries just get in the way of the design
+    if (farmsToggle.checked) { farmsToggle.checked = false; farmsToggle.dispatchEvent(new Event('change')); }
     cellHighlightLayer.changed();
     enterCellDesign();
     // Fill the free space to the right of the panel with the cell, ready for the next step
