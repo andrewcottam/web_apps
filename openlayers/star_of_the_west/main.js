@@ -5129,3 +5129,42 @@ if (IS_LOCAL_DEV) {
         agentShow(0);
     } };
 }
+
+
+// ---------------------------------------------------------------------------
+// Tool windows can be dragged by their title bar (or the grey tool band).
+// ---------------------------------------------------------------------------
+function makeDraggable(win, handleSelectors) {
+    const handles = handleSelectors.map((q) => win.querySelector(q)).filter(Boolean);
+    handles.forEach((h) => { h.style.cursor = 'move'; });
+    let drag = null;
+    const onDown = (event) => {
+        if (event.button !== 0 || event.target.closest('button, input, select, a, label')) return;
+        const rect = win.getBoundingClientRect(), parent = (win.offsetParent || document.body).getBoundingClientRect();
+        drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, ox: parent.left, oy: parent.top, w: rect.width, h: rect.height };
+        win.style.right = 'auto'; win.style.bottom = 'auto';
+        win.style.left = `${rect.left - parent.left}px`; win.style.top = `${rect.top - parent.top}px`;
+        document.body.style.userSelect = 'none';
+        event.preventDefault();
+        event.stopPropagation();
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+    };
+    const onMove = (event) => {
+        if (!drag) return;
+        const x = Math.min(Math.max(event.clientX - drag.dx, 0), window.innerWidth - 80);
+        const y = Math.min(Math.max(event.clientY - drag.dy, 0), window.innerHeight - 40);
+        win.style.left = `${x - drag.ox}px`;
+        win.style.top = `${y - drag.oy}px`;
+        event.stopPropagation();
+    };
+    const onUp = () => {
+        drag = null;
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+    };
+    handles.forEach((h) => h.addEventListener('pointerdown', onDown));
+}
+makeDraggable(document.getElementById('ndvi-panel'), ['#tool-band', '#ndvi-panel-header']);
+makeDraggable(document.getElementById('yield-chart-dialog'), ['#yc-tool-band', '#yield-chart-header']);
