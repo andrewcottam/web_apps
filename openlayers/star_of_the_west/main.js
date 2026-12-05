@@ -1,5 +1,6 @@
 import { Map, View } from 'ol';
 import { useGeographic, transformExtent } from 'ol/proj';
+import { getCenter } from 'ol/extent';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -8,6 +9,7 @@ import TileWMS from 'ol/source/TileWMS';
 import ImageCanvas from 'ol/source/ImageCanvas';
 import ImageStatic from 'ol/source/ImageStatic';
 import { Fill, Stroke, Style, Text } from 'ol/style';
+import RegularShape from 'ol/style/RegularShape';
 import Feature from 'ol/Feature';
 import LineString from 'ol/geom/LineString';
 import Polygon from 'ol/geom/Polygon';
@@ -64,9 +66,9 @@ const currentSiteKey = 'star-of-the-west';
 function ndviStoreUrl() { return `${BUCKET_URL}/sentinel2_ndvi/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
 function rgbStoreUrl() { return `${BUCKET_URL}/sentinel2_rgb/${SITES[currentSiteKey].slug}_timeseries.zarr`; }
 
-const DEFAULT_LAT = 43.323714;
-const DEFAULT_LON = -83.620359;
-const DEFAULT_ZOOM = 14.2;
+const DEFAULT_LAT = 43.510575;
+const DEFAULT_LON = -84.114510;
+const DEFAULT_ZOOM = 8.89;
 
 function getUrlParameters() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -195,12 +197,30 @@ const nlcdLayer = new TileLayer({
 });
 map.addLayer(nlcdLayer);
 
-// "Forest classes only": the MRLC server ignores client styling (SLD), so tiles are
-// recoloured in the browser instead. The WMS returns the official NLCD palette, so
-// any pixel that isn't one of the three forest colours — 41 deciduous, 42 evergreen,
-// 43 mixed — is made transparent. The server sends CORS headers, so pixels are readable.
-const NLCD_FOREST_RGB = [[104, 170, 99], [28, 99, 48], [181, 201, 142]];
-function forestOnlyTileLoader(imageTile, src) {
+// Land cover classes: the MRLC server ignores client styling (SLD), so tiles are recoloured in the browser.
+// The WMS returns the official NLCD palette, so any pixel that isn't one of the chosen classes' colours is made
+// transparent. The server sends CORS headers, so pixels are readable.
+const NLCD_CLASSES = [
+    ['Open water', [71, 107, 160]],
+    ['Developed, open space', [221, 201, 201]],
+    ['Developed, low', [216, 147, 130]],
+    ['Developed, medium', [237, 0, 0]],
+    ['Developed, high', [170, 0, 0]],
+    ['Barren', [178, 173, 163]],
+    ['Deciduous forest', [104, 170, 99]],
+    ['Evergreen forest', [28, 99, 48]],
+    ['Mixed forest', [181, 201, 142]],
+    ['Shrub', [204, 186, 124]],
+    ['Grassland', [226, 226, 193]],
+    ['Pasture and hay', [219, 216, 61]],
+    ['Cultivated crops', [170, 112, 40]],
+    ['Woody wetlands', [186, 216, 234]],
+    ['Emergent wetlands', [112, 163, 186]],
+];
+// The three forest classes (deciduous, evergreen, mixed), also used to measure the forest share of each cell.
+const NLCD_FOREST_RGB = NLCD_CLASSES.slice(6, 9).map((c) => c[1]);
+let nlcdKeepRgb = NLCD_CLASSES.map((c) => c[1]);
+function classFilterTileLoader(imageTile, src) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -213,7 +233,7 @@ function forestOnlyTileLoader(imageTile, src) {
         const px = data.data;
         for (let i = 0; i < px.length; i += 4) {
             let keep = false;
-            for (const [r, g, b] of NLCD_FOREST_RGB) {
+            for (const [r, g, b] of nlcdKeepRgb) {
                 if (Math.abs(px[i] - r) < 3 && Math.abs(px[i + 1] - g) < 3 && Math.abs(px[i + 2] - b) < 3) { keep = true; break; }
             }
             if (!keep) px[i + 3] = 0;
@@ -225,12 +245,25 @@ function forestOnlyTileLoader(imageTile, src) {
     img.src = src;
 }
 const nlcdDefaultTileLoader = nlcdLayer.getSource().getTileLoadFunction();
-document.getElementById('nlcd-forest-only').addEventListener('change', (event) => {
+function applyNlcdClasses() {
+    const boxes = [...document.querySelectorAll('.nlcd-class')];
+    const on = boxes.filter((b) => b.checked);
+    const all = document.getElementById('nlcd-all');
+    all.checked = on.length === boxes.length;
+    all.indeterminate = on.length > 0 && on.length < boxes.length;
+    nlcdKeepRgb = on.map((b) => NLCD_CLASSES[Number(b.dataset.i)][1]);
     const source = nlcdLayer.getSource();
-    source.setTileLoadFunction(event.target.checked ? forestOnlyTileLoader : nlcdDefaultTileLoader);
+    source.setTileLoadFunction(on.length === boxes.length ? nlcdDefaultTileLoader : classFilterTileLoader);
     source.refresh();
-    const toggle = document.getElementById('nlcd-toggle');
-    if (event.target.checked && !toggle.checked) { toggle.checked = true; toggle.dispatchEvent(new Event('change')); }
+}
+document.querySelectorAll('.nlcd-class').forEach((b) => b.addEventListener('change', applyNlcdClasses));
+document.getElementById('nlcd-all').addEventListener('change', (event) => {
+    document.querySelectorAll('.nlcd-class').forEach((b) => { b.checked = event.target.checked; });
+    applyNlcdClasses();
+});
+document.getElementById('farms-opacity').addEventListener('input', (event) => {
+    farmLayer.setOpacity(event.target.value / 100);
+    document.getElementById('farms-opacity-value').textContent = event.target.value;
 });
 document.getElementById('nlcd-opacity').addEventListener('input', (event) => {
     nlcdLayer.setOpacity(event.target.value / 100);
@@ -280,6 +313,24 @@ function loadAllFarms() {
         })().catch((e) => { allFarmsPromise = null; throw e; });
     }
     return allFarmsPromise;
+}
+// Reads every field in the file, wherever it is (the agent counts all the sites that supply the mill, not just
+// those inside the NDVI cube's footprint). Fields outside the cube simply get no yield.
+let everyFarmPromise = null;
+function loadEveryFarm() {
+    if (!everyFarmPromise) {
+        everyFarmPromise = (async () => {
+            if (!current_user) throw new Error('Sign in to load the farms');
+            const headers = { Authorization: `Bearer ${await current_user.getIdToken()}` };
+            const features = [];
+            for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX: -180, minY: -90, maxX: 180, maxY: 90 }, (h) => { if (h && h.featuresCount) totalFarmsInFile = h.featuresCount; }, false, headers)) {
+                const feature = farmGeoJson.readFeature(f, { featureProjection: 'EPSG:4326', dataProjection: 'EPSG:4326' });
+                if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
+            }
+            farmSource.addFeatures(features);
+        })().catch((e) => { everyFarmPromise = null; throw e; });
+    }
+    return everyFarmPromise;
 }
 // Bounding box of the data cube as [minLon, minLat, maxLon, maxLat].
 function cubeBoundsLonLat(ndviData) {
@@ -980,6 +1031,7 @@ function onForestLayerToggled() {
 // fall back to Off if a grid is switched off while a colouring is selected.
 function syncCellLayerControls() {
     const hasGrid = gridSizeMeters > 0;
+    syncGridSection();
     document.querySelectorAll('input[name="cell-layer"]').forEach((el) => { el.disabled = !hasGrid; });
     document.getElementById('cell-layer-options').style.opacity = hasGrid ? '' : '0.5';
     if (!hasGrid) {
@@ -989,6 +1041,31 @@ function syncCellLayerControls() {
         onForestLayerToggled();
     }
 }
+// Layers box, "Grid cells" section: a switch for the grid, and two colourings of the cells (one at a time).
+// They drive the hidden grid slider and cell-layer radios that the rest of the app is built on.
+let lastGridIndex = 3;
+function syncGridSection() {
+    const on = gridSizeMeters > 0;
+    const checked = (id) => document.getElementById(id).checked;
+    document.getElementById('lb-grid').checked = on;
+    document.getElementById('lb-forest').checked = on && checked('forest-cells-toggle');
+    document.getElementById('lb-reforest').checked = on && checked('reforest-toggle');
+    document.getElementById('lb-forest').disabled = document.getElementById('lb-reforest').disabled = !on;
+    document.getElementById('lb-grid-sub').style.opacity = on ? '' : '0.5';
+    document.getElementById('lb-reforest-legend').hidden = !(on && checked('reforest-toggle'));
+}
+document.getElementById('lb-grid').addEventListener('change', (event) => {
+    if (!event.target.checked) lastGridIndex = Number(gridSlider.value) || lastGridIndex;
+    agentSetGrid(event.target.checked ? lastGridIndex : 0);
+});
+for (const [boxId, radioId] of [['lb-forest', 'forest-cells-toggle'], ['lb-reforest', 'reforest-toggle']]) {
+    document.getElementById(boxId).addEventListener('change', (event) => {
+        const id = event.target.checked ? radioId : 'cell-layer-none';
+        const el = document.getElementById(id);
+        el.checked = true;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+}
 syncCellLayerControls();
 document.querySelectorAll('input[name="cell-layer"]').forEach((radio) => {
     radio.addEventListener('change', () => {
@@ -996,6 +1073,7 @@ document.querySelectorAll('input[name="cell-layer"]').forEach((radio) => {
         forestCellLayer.setVisible(radio.value === 'forest');
         reforestLayer.setVisible(radio.value === 'reforest');
         onForestLayerToggled();
+        syncGridSection();
     });
 });
 document.getElementById('reforest-target').addEventListener('input', () => {
@@ -1024,7 +1102,12 @@ document.querySelector('#grid-slider .gs-labels button[data-i="0"]').classList.a
 // Basemap — MapTiler's satellite imagery style, same API key already used by the
 // other openlayers apps in this repo.
 const styleJson = 'https://api.maptiler.com/maps/satellite/style.json?key=67VOA297U9cciigsJVvm';
-apply(map, styleJson);
+let basemapOpacity = 1;
+// Every layer below the overlays' z-index is basemap: the transparency slider in the settings fades them all.
+function applyBasemapOpacity() {
+    map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOpacity); });
+}
+apply(map, styleJson).then(applyBasemapOpacity).catch(() => {});
 
 // Keep the URL's lat/lon/zoom in sync with the current view, mirroring vector_tiles.
 let urlSyncTimeout = null;
@@ -1100,16 +1183,43 @@ onAuthStateChanged(auth, (user) => {
     current_user = user;
     updateLoginButton();
     if (user) preloadCubes();
+    window.dispatchEvent(new Event('sotw-auth'));
 });
 
 // Once signed in (including a restored session at page load), start fetching both data
 // cubes straight away instead of waiting for the first click / "Visible" switch.
-function preloadCubes() {
+// First-time set-up feedback: the first sign-in on a machine downloads the NDVI cube (cached in IndexedDB afterwards).
+function showSetupBox() { const b = document.getElementById('setup-box'); b.hidden = false; setupProgress(0); }
+function hideSetupBox() { document.getElementById('setup-box').hidden = true; }
+function setupProgress(pct) {
+    const b = document.getElementById('setup-box');
+    if (b.hidden) return;
+    document.getElementById('setup-progress').textContent = pct ? `Downloading the satellite data\u2026 ${pct}%` : 'Downloading the satellite data\u2026';
+}
+if (IS_LOCAL_DEV) window.__setupBox = { show: showSetupBox, progress: setupProgress, hide: hideSetupBox };
+async function cubeIsCached() {
+    try { const db = await getChunkCacheDb(); return !!(db && await idbGet(db, `setup-done::${ndviStoreUrl()}`)); } catch (e) { return false; }
+}
+async function markSetupDone() {
+    try { const db = await getChunkCacheDb(); if (db) await idbPut(db, `setup-done::${ndviStoreUrl()}`, '1'); } catch (e) { /* not essential */ }
+}
+let preloading = false;
+async function preloadCubes() {
+    if (preloading) return;
+    preloading = true;
+    const first = !(await cubeIsCached());
+    if (first) showSetupBox();
     // As soon as the NDVI cube is in, read every farm field and compute all their yield
     // proxies (yield layer on or not), so the layer, the panel and the chart are ready.
-    loadNdviData()
-        .then(() => precomputeAll())
-        .catch((e) => console.error('NDVI cube / yield preload failed:', e));
+    try {
+        await loadNdviData();
+        await precomputeAll();
+        if (first) await markSetupDone();
+    } catch (e) {
+        console.error('NDVI cube / yield preload failed:', e);
+    } finally {
+        hideSetupBox();
+    }
 }
 
 async function loginClicked() {
@@ -1286,6 +1396,7 @@ function loadNdviData() {
             const onEachRequest = () => {
                 loaded++;
                 setNdviStatus(`Loading NDVI data…${total ? ` ${Math.min(100, Math.round((loaded / total) * 100))}%` : ''}`);
+                if (total) setupProgress(Math.min(100, Math.round((loaded / total) * 100)));
             };
             const rawStore = new zarr.FetchStore(ZARR_STORE_URL, { fetch: makeCachingFetch(ZARR_STORE_URL, onEachRequest) });
             const store = await zarr.withMaybeConsolidatedMetadata(rawStore);
@@ -2858,7 +2969,7 @@ const designState = { data: null, layer: null, show: { forest: true, excluded: t
 function designShowDefaults(step) {
     const off = { forest: false, excluded: false, plantable: false, planted: false, yield: false, belts: false, shelter: false };
     if (step === 'reforest') return { ...off, yield: true };
-    if (step === 'shelter') return { ...off, belts: true, shelter: true };
+    if (step === 'shelter') return { ...off, belts: true };
     if (step === 'edit') return { ...off, forest: true, excluded: true, planted: true, plantable: true };
     return { ...off, forest: true, excluded: true, planted: true };
 }
@@ -2922,63 +3033,79 @@ function designAreas(data, wetlandsExcluded) {
 const DESIGN_COLOURS = {
     forest: [35, 139, 69], unsuitable: [120, 120, 120], plantable: [244, 196, 48], planted: [139, 195, 74],
 };
-// The belts are lines and the shelter a gradient, so they are drawn on a canvas 8 times finer than the 30 m design
-// pixels, straight from the belt geometry (distance along the wind) and masked by a bilinear-smoothed plantable mask.
-const SHELTER_RES = 8;
-function drawShelterCanvas(d, sh, show) {
-    const S = SHELTER_RES, w = d.W * S, h = d.H * S;
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    const ctx = cv.getContext('2d');
-    const img = ctx.createImageData(w, h);
-    const spacing = sh.spacing, reach = sh.reach;
-    const aa = Math.max(sh.dx, sh.dy) / S;
-    const mask = (x, y) => { // bilinear sample of the plantable mask at fractional pixel coordinates
-        const fx = x - 0.5, fy = y - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
-        const g = (i, j) => (i < 0 || j < 0 || i >= d.W || j >= d.H ? 0 : sh.crop[j * d.W + i]);
-        return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y0 + 1) * (1 - tx) + g(x0 + 1, y0 + 1) * tx) * ty;
+// Shelter belts are drawn as vectors, not raster: orange lines across the wind, and arrows pointing downwind from them
+// (perpendicular to the belts) to show the sheltered ground. Both only run over plantable land that is still free.
+let shelterVecLayer = null, shelterVecKey = null;
+function shelterFeatures(d, sh) {
+    const [minLon, minLat, maxLon, maxLat] = d.bbox;
+    const lonPx = (maxLon - minLon) / d.W, latPx = (maxLat - minLat) / d.H;
+    const toLL = (e, n) => [minLon + (e / sh.dx) * lonPx, minLat + (n / sh.dy) * latPx];
+    const Wm = d.W * sh.dx, Hm = d.H * sh.dy;
+    const crop = (e, n) => {
+        const i = Math.floor(e / sh.dx), j = Math.floor(d.H - n / sh.dy);
+        return i >= 0 && j >= 0 && i < d.W && j < d.H && !!sh.crop[j * d.W + i];
     };
-    const smooth = (e0, e1, v) => { const u = Math.min(1, Math.max(0, (v - e0) / (e1 - e0))); return u * u * (3 - 2 * u); };
-    for (let J = 0; J < h; J++) {
-        const y = (J + 0.5) / S, j = Math.min(d.H - 1, Math.floor(y));
-        for (let I = 0; I < w; I++) {
-            const x = (I + 0.5) / S, i = Math.min(d.W - 1, Math.floor(x));
-            const k = j * d.W + i, c = d.classes[k];
-            let r = 0, g = 0, b = 0, a = 0;
-            if (c === DC.FOREST && show.forest) { [r, g, b] = DESIGN_COLOURS.forest; a = 170; }
-            else if (designState.plant && designState.plant.planted[k] && show.planted) { [r, g, b] = DESIGN_COLOURS.planted; a = 170; }
-            else if ((c === DC.WATER || c === DC.DEVELOPED || c === DC.WETLAND) && show.excluded) { [r, g, b] = DESIGN_COLOURS.unsuitable; a = 170; }
-            else if (c === DC.PLANTABLE && show.plantable && sh.crop[k] && !sh.belts[k]) { [r, g, b] = DESIGN_COLOURS.plantable; a = 170; }
-            if (show.belts || show.shelter) {
-                const m = mask(x, y);
-                if (m > 0.02) {
-                    const t = x * sh.dx * sh.ux + (d.H - y) * sh.dy * sh.uy;
-                    const rr = (((t - sh.off) % spacing) + spacing) % spacing;
-                    if (show.shelter && rr >= sh.beltW) {
-                        const bf = sh.benefitAt(x, y);
-                        if (bf > 0) {
-                            const al = (45 + 120 * bf) * m;
-                            const cr = 205 - 115 * bf, cg = 238 - 38 * bf, cb = 255;
-                            const na = al + a * (1 - al / 255);
-                            r = (cr * al + r * a * (1 - al / 255)) / (na || 1) | 0; g = (cg * al + g * a * (1 - al / 255)) / (na || 1) | 0; b = (cb * al + b * a * (1 - al / 255)) / (na || 1) | 0; a = na;
-                        }
-                    }
-                    if (show.belts) {
-                        // A belt is an orange line with a thin white casing so it reads on both dark forest and pale shelter.
-                        const dd = Math.min(Math.abs(rr - sh.beltW / 2), spacing - Math.abs(rr - sh.beltW / 2));
-                        const mm = smooth(0.4, 0.6, m), cw = aa * 1.5;
-                        const cc = Math.min(1, Math.max(0, (sh.beltW / 2 + cw - dd) / aa + 0.5)) * mm;
-                        const cov = Math.min(1, Math.max(0, (sh.beltW / 2 - dd) / aa + 0.5)) * mm;
-                        if (cc > 0) { const ca = 215 * cc; r = (255 * ca + r * (255 - ca)) / 255 | 0; g = (255 * ca + g * (255 - ca)) / 255 | 0; b = (255 * ca + b * (255 - ca)) / 255 | 0; a = Math.max(a, ca); }
-                        if (cov > 0) { const ba = 245 * cov; r = (255 * ba + r * (255 - ba)) / 255 | 0; g = (120 * ba + g * (255 - ba)) / 255 | 0; b = (0 * ba + b * (255 - ba)) / 255 | 0; a = Math.max(a, ba); }
-                    }
-                }
+    const { ux, uy } = sh, vx = -uy, vy = ux;
+    const ts = [0, Wm * ux, Hm * uy, Wm * ux + Hm * uy];
+    const tmin = Math.min(...ts), tmax = Math.max(...ts);
+    const kMin = Math.floor((tmin - sh.off) / sh.spacing) - 1, kMax = Math.ceil((tmax - sh.off) / sh.spacing) + 1;
+    const D = Math.hypot(Wm, Hm), step = 5, minLen = 25;
+    const arrowGap = 90, arrowLen = sh.reach * 0.7;
+    const features = [];
+    for (let k = kMin; k <= kMax; k++) {
+        const t0 = sh.off + sh.beltW / 2 + k * sh.spacing;
+        const px = t0 * ux, py = t0 * uy;
+        let seg = null, nextArrow = 0;
+        const flush = () => {
+            if (seg && seg.length * step >= minLen) {
+                const pts = seg.map(([e, n]) => toLL(e, n));
+                features.push(new Feature({ geometry: new LineString(pts), kind: 'belt' }));
             }
-            if (a > 0) { const o = (J * w + I) * 4; img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = a; }
+            seg = null;
+        };
+        for (let sPos = -D * 2; sPos <= D * 2; sPos += step) {
+            const e = px + sPos * vx, n = py + sPos * vy;
+            if (crop(e, n)) {
+                (seg || (seg = [])).push([e, n]);
+                if (sPos >= nextArrow) {
+                    nextArrow = sPos + arrowGap;
+                    const e0 = e + ux * (sh.beltW / 2 + 8), n0 = n + uy * (sh.beltW / 2 + 8);
+                    let len = 0;
+                    while (len < arrowLen && crop(e0 + ux * (len + step), n0 + uy * (len + step))) len += step;
+                    if (len >= 40) features.push(new Feature({ geometry: new LineString([toLL(e0, n0), toLL(e0 + ux * len, n0 + uy * len)]), kind: 'arrow', bearing: Math.atan2(ux, uy) }));
+                }
+            } else flush();
         }
+        flush();
     }
-    ctx.putImageData(img, 0, 0);
-    return cv;
+    return features;
+}
+const BELT_CASING = new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,0.95)', width: 7, lineCap: 'round' }) });
+const BELT_LINE = new Style({ stroke: new Stroke({ color: '#ff6d00', width: 4, lineCap: 'round' }) });
+const ARROW_CASING = new Style({ stroke: new Stroke({ color: 'rgba(0,40,80,0.55)', width: 4, lineCap: 'butt' }) });
+const ARROW_LINE = new Style({ stroke: new Stroke({ color: '#7fd4ff', width: 2, lineCap: 'butt' }) });
+function shelterStyle(feature) {
+    if (feature.get('kind') === 'belt') return [BELT_CASING, BELT_LINE];
+    const coords = feature.getGeometry().getCoordinates();
+    const head = (radius, fill) => new Style({
+        geometry: new Point(coords[coords.length - 1]),
+        image: new RegularShape({ points: 3, radius, rotation: feature.get('bearing'), fill: new Fill({ color: fill }), displacement: [0, 0] }),
+    });
+    return [ARROW_CASING, ARROW_LINE, head(7, 'rgba(0,40,80,0.55)'), head(5, '#7fd4ff')];
+}
+function syncShelterVectors() {
+    const sh = designState.shelter, d = designState.data;
+    const want = designState.step === 'shelter' && sh && d && designState.show.belts;
+    if (!want) {
+        if (shelterVecLayer) { map.removeLayer(shelterVecLayer); shelterVecLayer = null; shelterVecKey = null; }
+        return;
+    }
+    const key = `${sh.from}|${sh.off}|${sh.beltHa}|${d.W}x${d.H}`;
+    if (shelterVecLayer && shelterVecKey === key) return;
+    if (shelterVecLayer) map.removeLayer(shelterVecLayer);
+    shelterVecKey = key;
+    shelterVecLayer = new VectorLayer({ source: new VectorSource({ features: shelterFeatures(d, sh) }), style: shelterStyle, zIndex: OVERLAY_Z_INDEX + 2.6 });
+    map.addLayer(shelterVecLayer);
 }
 
 function renderDesignLayer() {
@@ -2986,7 +3113,7 @@ function renderDesignLayer() {
     // Keep the old layer on the map until the new image has loaded, so redraws never blink.
     const oldLayer = designState.layer;
     designState.layer = null;
-    if (!d) { if (oldLayer) map.removeLayer(oldLayer); return; }
+    if (!d) { if (oldLayer) map.removeLayer(oldLayer); syncShelterVectors(); return; }
     let cv = document.createElement('canvas');
     cv.width = d.W; cv.height = d.H;
     const ctx = cv.getContext('2d');
@@ -2995,7 +3122,6 @@ function renderDesignLayer() {
     const reforest = designState.step === 'reforest';
     const shelterStep = designState.step === 'shelter';
     const editStep = designState.step === 'edit' && designState.edit;
-    const sh = designState.shelter;
     let yLo = 0, yHi = 1;
     if (reforest && show.yield && designState.yield) { [yLo, yHi] = designState.yield.range; }
     for (let i = 0; i < d.classes.length; i++) {
@@ -3009,21 +3135,7 @@ function renderDesignLayer() {
             if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 190; }
             continue;
         }
-        if (shelterStep) {
-            let alpha = 170;
-            if (c === DC.FOREST && show.forest) col = DESIGN_COLOURS.forest;
-            else if (designState.plant && designState.plant.planted[i] && show.planted) col = DESIGN_COLOURS.planted;
-            else if (sh && sh.belts[i] && show.belts) { col = [255, 109, 0]; alpha = 235; }
-            else if (sh && show.shelter && sh.benefit[i] > 0) {
-                const b = sh.benefit[i];
-                col = [Math.round(205 - 115 * b), Math.round(238 - 38 * b), 255];
-                alpha = 200;
-            } else if ((c === DC.WATER || c === DC.DEVELOPED || c === DC.WETLAND) && show.excluded) col = DESIGN_COLOURS.unsuitable;
-            else if (c === DC.PLANTABLE && show.plantable) col = DESIGN_COLOURS.plantable;
-            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = alpha; }
-            continue;
-        }
-        if (reforest) {
+        if (reforest || shelterStep) {
             if (c === DC.FOREST && show.forest) col = DESIGN_COLOURS.forest;
             else if ((c === DC.WATER || c === DC.DEVELOPED || c === DC.WETLAND) && show.excluded) col = DESIGN_COLOURS.unsuitable;
             else if (designState.plant && designState.plant.planted[i] && show.planted) col = DESIGN_COLOURS.planted;
@@ -3041,10 +3153,10 @@ function renderDesignLayer() {
         img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 150;
     }
     ctx.putImageData(img, 0, 0);
-    if (designState.step === 'shelter' && designState.shelter) cv = drawShelterCanvas(d, designState.shelter, show);
     const source = new ImageStatic({ url: cv.toDataURL('image/png'), imageExtent: d.bbox, projection: 'EPSG:4326', interpolate: false });
     designState.layer = new ImageLayer({ source, zIndex: OVERLAY_Z_INDEX + 2.4 });
     map.addLayer(designState.layer);
+    syncShelterVectors();
     if (oldLayer) {
         const drop = () => map.removeLayer(oldLayer);
         source.once('imageloadend', drop);
@@ -3268,10 +3380,10 @@ function loadingNote(text) {
     return `<div class="cd-loading"><span class="cd-spinner"></span><span>${escapeHtml(text)}</span></div>`;
 }
 function designStrip(text, tips = [], bad = false) {
-    const icons = tips.map(([label, tip]) => `<span class="cd-help" title="${label}: ${tip}">i</span>`).join('');
+    const icons = tips.map(([label, tip]) => `<span class="cd-help" tabindex="0">i<span class="cd-tip"><b>${label}</b>${tip.startsWith('<') ? tip : `<p>${tip}</p>`}</span></span>`).join('');
     return `<div class="cd-msg">${bad ? `<div class="cd-verdict bad">${text}</div>` : `<div class="cd-windnote">${icons}<span>${text}</span></div>`}</div>`;
 }
-function fmtHa(v) { return String(Math.round(v)); }
+function fmtHa(v) { return Math.round(v).toLocaleString('en-US'); }
 function intAreas(a, targetPct) {
     const T = Math.round(a.total), F = Math.round(a.forest), P = Math.round(a.plantable);
     const U = Math.max(0, T - F - P);
@@ -3344,7 +3456,7 @@ function renderDesignPanel(message) {
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', excludedHa, 'Land that cannot be reforested: open water, developed land (buildings, roads, urban areas) and wetlands (NLCD classes 11, 12, 21, 22, 23, 24, 90, 95)')
         + '</div></div>'
         // Reserved message line: empty normally, so the layout never jumps when the design runs short of land.
-        + (needHa > ia.P ? designStrip(`Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('A summary of the situation as it is now', [['Green hatching', `The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the ${Math.round(target)}% forest cover target.`]]));
+        + (needHa > ia.P ? designStrip(`Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('A summary of the situation as it is now', [['Hatched area', `<p><b>What it is</b> The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the forest cover target.</p><p><b>Target</b> ${Math.round(target)}% forest cover, the optimum set in the natural vegetation cover optimizer.</p>`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3372,10 +3484,8 @@ function renderShelterPanel(el, head, message) {
     const remaining = Math.max(0, ia.P - reforestHa - beltHa);
     const rgb = (c) => `rgb(${c.join(',')})`;
     const BELT = [255, 109, 0];
-    const ramp = `linear-gradient(90deg, rgb(205,238,255), rgb(90,200,255))`;
-    const row = (key, swatch, label, valHtml, tip, cls = '') => `<div class="cd-row${cls}"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${key === 'shelter' ? ' grad' : ''}${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch};--g:${ramp}" aria-label="Show ${key} on the map"></button><span class="cd-lab">${label}</span>${valHtml}</div>`;
+    const row = (key, swatch, label, valHtml, tip, cls = '') => `<div class="cd-row${cls}"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch}" aria-label="Show ${key} on the map"></button><span class="cd-lab">${label}</span>${valHtml}</div>`;
     const num = (v) => `<span class="cd-val">${fmtHa(v)} ha</span><span class="cd-pct">${pct(v)}</span>`;
-    const grad = `<span class="cd-val"><span class="cd-grad" style="background:${ramp}"></span></span><span class="cd-pct cd-ramp-note">${Math.round(sh.shelteredPct)}% sheltered</span>`;
     const slices = [['Forest', ia.F, DESIGN_COLOURS.forest], ['Reforestation', reforestHa, DESIGN_COLOURS.planted], ['Shelter belts', beltHa, BELT], ['Plantable', remaining, DESIGN_COLOURS.plantable], ['Unsuitable', ia.U, DESIGN_COLOURS.unsuitable]].filter((x) => x[1] > 0);
     const sum = slices.reduce((t, x) => t + x[1], 0) || 1;
     let ang = -Math.PI / 2;
@@ -3396,10 +3506,9 @@ function renderShelterPanel(el, head, message) {
         + row('plantable', rgb(DESIGN_COLOURS.plantable), 'Plantable', num(remaining), 'Plantable land left after the reforestation and the shelter belts')
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', num(ia.U), 'Open water, developed land and wetlands: never planted')
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Reforestation', num(reforestHa), 'Planted on the lowest-yield plantable land first')
-        + row('belts', rgb(BELT), 'Shelter belts', num(beltHa), '')
-        + row('shelter', rgb([90, 200, 255]), 'Shelter', grad, '', ' cd-row-sep')
+        + row('belts', rgb(BELT), 'Shelter belts', num(beltHa), 'Rows of trees across the prevailing wind; the arrows show the wind direction', ' cd-row-sep')
         + '</div></div>'
-        + designStrip(windText, [['Shelter belts', `Rows of trees (orange) planted across the prevailing wind, ${Math.round(sh.spacing)} m apart, on plantable land only. They slow the wind, so the crops behind them (blue, up to about ${Math.round(sh.reach)} m downwind) are sheltered: less wind erosion and better water retention.`]]);
+        + designStrip(windText, [['Shelter belts', `<p><b>Belts</b> Rows of trees (orange lines) planted across the prevailing wind, ${Math.round(sh.spacing)} m apart, on plantable land only.</p><p><b>Arrows</b> They point downwind, showing the ground the belts shelter (up to about ${Math.round(sh.reach)} m).</p><p><b>Benefit</b> Less wind erosion and better water retention.</p>`]]);
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3444,7 +3553,7 @@ function renderReforestPanel(el, head, message) {
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Reforestation', num(reforestHa), 'Planted on the lowest-yield plantable land first')
         + row('yield', rgb(yieldRampColour(0.5)), 'Average yield', grad, '')
         + '</div></div>'
-        + (short ? designStrip(`Not enough plantable land: ${fmtHa(ia.need)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('The proposed reforestation plan', [['Average yield', 'How this is made: for every clear (cloud-free) Sentinel-2 scene we take the pixel’s NDVI, keep each year’s peak, and average those peaks over all the years in the record. It is averaged over each 30 m land-cover cell (3 × 3 of the 10 m pixels) and smoothed over about 60 m. NDVI is a proxy for yield, so red is low and green is high. Reforestation goes on the lowest-yield land first.']]));
+        + (short ? designStrip(`Not enough plantable land: ${fmtHa(ia.need)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('The proposed reforestation plan', [['Average yield', `<p><b>Source</b> For every clear (cloud-free) Sentinel-2 scene, the pixel's NDVI is taken, each year's peak is kept and the peaks are averaged over all the years in the record.</p><p><b>Scale</b> Averaged over each 30 m land-cover cell (3 \u00d7 3 of the 10 m pixels) and smoothed over about 60 m.</p><p><b>Colours</b> NDVI is a proxy for yield: red is low, green is high.</p><p><b>Planting</b> Reforestation goes on the lowest-yield land first.</p>`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3507,8 +3616,20 @@ function renderEditPanel(el, head, message) {
         reset: svg('<path d="M9.2 3.3l3.5 3.5a1 1 0 010 1.4L8.4 12.5H5.6L3.3 10.2a1 1 0 010-1.4l4.5-4.5a1 1 0 011.4 0z"/><path d="M5.6 6.9l4.1 4.1M7.5 13.5h6.5"/>'),
     };
     const seg = (attr, val, icon, on, tip) => `<button type="button" class="cd-seg ico${on ? ' on' : ''}" data-${attr}="${val}" title="${tip}" aria-label="${tip}">${ICON[icon]}</button>`;
+    // Cost of planting, and benefit as the gain in production when forest cover moves from today's level to the final one
+    // along the production curve of the optimizer (relative production; applied to the cropland's current yield).
+    const cost = treeHa * TREE_COST_PER_HA;
+    const cover0 = (ia.F / ia.T) * 100;
+    const gainPct = (idealProduction(cover) - idealProduction(cover0)) / idealProduction(cover0) * 100;
+    const gainT = prodAll * gainPct / 100;
+    const sgn = (v) => (v >= 0 ? '+' : '\u2212');
+    const benefit = gainT * CROP_PRICE_PER_T;
+    const costBenefit = `<span class="cd-cbi"><span class="cd-cbl">Cost</span><b>${fmtMoney(cost)}</b><span class="cd-cbs">(${fmtHa(treeHa)} ha)</span></span><span class="cd-cbi"><span class="cd-cbl">Benefit</span><b>${fmtMoney(benefit)} a year</b><span class="cd-cbs">(${sgn(gainT)}${fmtHa(Math.abs(gainT))} t)</span></span>`;
     const tools = `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'add', ed.mode === 'add', 'Add trees')}${seg('mode', 'remove', 'remove', ed.mode === 'remove', 'Remove trees')}<span class="cd-tools-gap"></span>${seg('brush', '0', 0, ed.brush === 0, 'Small brush')}${seg('brush', '1', 1, ed.brush === 1, 'Medium brush')}${seg('brush', '2', 2, ed.brush === 2, 'Large brush')}<span class="cd-tools-gap"></span>${seg('reset', '1', 'reset', false, 'Rub out my edits: back to the reforestation and shelter belts plan')}<span class="cd-tools-gap"></span>${seg('export', '1', 'export', false, 'Export the design as GeoJSON')}</div>`;
-    const help = 'Paint on the map: choose the plus (add trees) or minus (remove trees) button, pick a small, medium or large brush and click or drag across the cell. Trees can only be added on plantable land; existing forest, water, buildings and wetlands cannot be changed. The rubber button returns to the reforestation and shelter belt plan, and the download button exports the final design (the tree areas plus the cell totals) as GeoJSON. The yield given up is the share of the cell’s plantable-land yield (NDVI proxy) that is under trees.';
+    const help = `<p><b>Cost</b> About $${TREE_COST_PER_HA.toLocaleString('en-US')} per hectare for deciduous seedlings, planting and early care, times the hectares of trees. This is an assumed figure, to be replaced with local costs.</p>`
+        + `<p><b>Benefit</b> The gain in production as the cell's forest cover moves from ${Math.round(cover0)}% to ${cover}% along the production curve of the optimizer, applied to the cell's current cropland yield (shown in brackets in tonnes) and valued at an assumed $${CROP_PRICE_PER_T} per tonne.</p>`
+        + `<p><b>Co-benefits</b> Vegetation on agricultural land also reduces erosion, improves water retention, supports pollination services and adds biodiversity. These are not counted in the figure.</p>`
+        + `<p><b>Editing</b> Use the plus and minus buttons and the brush sizes to paint on the map, the rubber to reset and the download button to export GeoJSON.</p>`;
     el.innerHTML = head
         + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, trees, plantable land left and unsuitable land">${pie}</svg><div class="cd-table">`
         + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', 'Existing forest') + num(ia.F)
@@ -3517,7 +3638,7 @@ function renderEditPanel(el, head, message) {
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Trees', 'Reforestation, shelter belts and anything you have painted') + num(treeHa)
         + tools
         + '</div></div>'
-        + designStrip('Edit the trees by hand, then export your final design as GeoJSON', [['Finalise', help]]);
+        + designStrip(costBenefit, [['Finalise', help]]);
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3529,6 +3650,12 @@ function renderEditPanel(el, head, message) {
     el.querySelectorAll('[data-brush]').forEach((b) => b.addEventListener('click', () => { ed.brush = Number(b.dataset.brush); renderDesignPanel(); }));
     el.querySelector('[data-reset]').addEventListener('click', () => { ed.trees.set(ed.start); renderDesignLayer(); renderDesignPanel(); });
 }
+
+// Assumed planting cost (deciduous seedlings, planting and early care), US dollars per hectare. Replace with local costs.
+const TREE_COST_PER_HA = 2500;
+// Assumed farm-gate crop price, US dollars per tonne, used to value the extra production. Replace with the real crop price.
+const CROP_PRICE_PER_T = 250;
+function fmtMoney(v) { const a = Math.abs(v), sg = v < 0 ? '\u2212' : ''; return a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${Math.round(a / 1000)}k`; }
 
 function exportDesignGeoJSON({ cover, treeHa, lostPct, target }) {
     const d = designState.data, ed = designState.edit;
@@ -3718,8 +3845,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ndviRasterSource) ndviRasterSource.changed();
         designScrimLayer.changed();
     });
+    document.getElementById('ndvi-settings-base').addEventListener('input', (event) => {
+        const pct = Number(event.target.value);
+        document.getElementById('ndvi-settings-base-value').textContent = pct;
+        basemapOpacity = 1 - pct / 100;
+        applyBasemapOpacity();
+    });
     // Clicking a slider's value resets it to its default (the markup's value attribute).
-    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value']]) {
+    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-base', 'ndvi-settings-base-value']]) {
         const slider = document.getElementById(sliderId), valueEl = document.getElementById(valueId);
         valueEl.classList.add('reset-value');
         valueEl.title = 'Click to reset to the default';
@@ -4579,3 +4712,420 @@ map.on('pointermove', (event) => {
     farmTip.hidden = false;
 });
 map.getViewport().addEventListener('mouseout', () => { farmTip.hidden = true; });
+
+
+// ---------------------------------------------------------------------------
+// Agent: a conversation that walks the user through the analysis. The agent asks one thing at a
+// time, the user picks a suggested reply (or types), and the map follows. For now the turns are
+// scripted; each turn is {work, prepare(): {html, replies}, apply(reply)} so a real agent can take over later.
+// ---------------------------------------------------------------------------
+const agentUi = {
+    panel: document.getElementById('agent-panel'),
+    thread: document.getElementById('agent-thread'),
+    replies: document.getElementById('agent-replies'),
+    past: document.getElementById('agent-past'),
+    free: document.getElementById('agent-free'),
+};
+const agentState = { i: 0, hist: [], busy: false, sites: null, waiting: false, token: 0, yieldMetric: null };
+
+function agentSetCheck(id, on) {
+    const el = document.getElementById(id);
+    if (!el || el.disabled || el.checked === on) return;
+    el.checked = on;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function agentSetRadio(id) {
+    const el = document.getElementById(id);
+    if (!el || el.disabled || el.checked) return;
+    el.checked = true;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function agentSetGrid(i) { gridSlider.value = String(i); applyGridSlider(); }
+function agentMatchingFarms() { return farmSource.getFeatures().filter((f) => farmMatchesCrop(f)); }
+function agentHa(features) { return features.reduce((t, f) => t + (fieldAreaHa(f) || 0), 0); }
+function agentSummariseSites() {
+    const features = farmSource.getFeatures();
+    const byCrop = {};
+    for (const f of features) { const c = farmMainCrop(f) || 'Unknown'; byCrop[c] = (byCrop[c] || 0) + (fieldAreaHa(f) || 0); }
+    const crops = Object.entries(byCrop).sort((a, b) => b[1] - a[1]);
+    return { n: features.length, ha: agentHa(features), crops };
+}
+function agentSay(html) {
+    agentUi.thread.innerHTML = `<div class="ag-msg">${html}</div>`;
+}
+function agentRender(q) {
+    agentUi.thread.innerHTML = `<div class="ag-msg">${q.html}</div>`;
+    agentUi.replies.innerHTML = (q.replies || []).map((r, k) => `<button type="button" data-k="${k}">${escapeHtml(r)}</button>`).join('');
+    agentUi.replies.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => agentAnswer(q.replies[Number(b.dataset.k)], q)));
+    agentUi.past.innerHTML = agentState.hist.length
+        ? 'Decisions so far ' + agentState.hist.map((h, k) => h.tool
+            ? `<button type="button" class="chip tool" data-k="${k}" title="Open this tool again">${AGENT_TOOL_ICON}${escapeHtml(h.reply)}</button>`
+            : `<button type="button" class="chip" data-k="${k}" title="Go back to this question">${escapeHtml(h.reply)}</button>`).join('')
+        : '';
+}
+// The agent works through tools, like Claude does: each tool call is shown as a card with its inputs and result,
+// and the tool itself can be opened to adjust it by hand.
+const AGENT_TOOL_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></svg>';
+function agentToolCard(id, name, status, rows, button) {
+    const st = status === 'running' ? '<span class="ag-tool-st"><i></i>Running</span>' : status === 'wait' ? '<span class="ag-tool-st wait">Waiting</span>' : '<span class="ag-tool-st">&#10003; Done</span>';
+    return `<div class="ag-tool" data-tool="${id}"><div class="ag-tool-h">${AGENT_TOOL_ICON}<span>Tool</span><b>${name}</b>${st}</div>`
+        + `<div class="ag-tool-b">${rows.map(([k, v]) => `<div><span>${k}</span>${v}</div>`).join('')}</div>`
+        + (button ? `<button type="button" class="ag-tool-open" data-tool="${id}">${button}</button>` : '') + '</div>';
+}
+function agentGridName() { return gridSizeMeters === SECTION_M ? 'BLM cells' : gridSizeMeters ? `${gridSizeMeters / 1000} km cells` : 'no grid'; }
+function optimumToolCard(status) {
+    return agentToolCard('optimum', 'Optimum vegetation cover', status,
+        [['Input', `${farmCropFilter ? escapeHtml(farmCropFilter) : 'All crops'}, ${agentGridName()}, yield as ${agentState.yieldMetric || 'peak NDVI'}`],
+         ['Result', status === 'running' ? 'Fitting total production against forest cover…' : `Optimum <b>${optimumPct()}%</b> forest cover`]],
+        status === 'running' ? '' : 'Open tool');
+}
+function designToolCard() {
+    const panel = document.getElementById('ndvi-panel');
+    const designing = panel.classList.contains('design-mode');
+    const cellOpen = panel.classList.contains('cell-mode') && !designing;
+    const status = designing ? 'done' : cellOpen ? 'done' : 'wait';
+    return agentToolCard('design', 'Spatial design', status,
+        [['Input', `A grid cell, target ${optimumPct()}% forest`],
+         ['Result', designing ? 'Designing in the panel at the top left' : cellOpen ? 'Cell selected, ready to design' : 'Click a cell on the map']],
+        designing ? '' : cellOpen ? 'Start design' : '');
+}
+function yieldToolCard() {
+    const f = selectedFarmFeature && !document.getElementById('ndvi-panel').classList.contains('cell-mode') ? selectedFarmFeature : null;
+    const picked = agentState.yieldMetric;
+    return agentToolCard('yield', 'Satellite yield assessment', picked ? 'done' : f ? 'running' : 'wait',
+        [['Input', 'Satellite NDVI through the growing seasons, 2017 to 2026'],
+         ['Result', picked ? `Metric used as the proxy for yield: <b>${picked}</b>` : 'The metric that will be used as the proxy for yield']],
+        '');
+}
+// While the satellite yield tool is running (a farm is open in its panel) the agent shrinks to a slim bar and waits;
+// Which agent tool, if any, is open on the map. Each shows the tool icon and name in a grey band at its top and a
+// common footer: "Return to agent" (leave without deciding) and a button that makes the tool's decision.
+function agentToolIn(panelOrDialog) {
+    const turn = AGENT_TURNS[agentState.i];
+    if (!turn || agentState.busy) return null;
+    const handoffAt = AGENT_TURNS.findIndex((t) => t.id === 'handoff');
+    if (panelOrDialog === 'dialog') {
+        return !ycDialog.hidden && agentState.i >= AGENT_TURNS.findIndex((t) => t.id === 'optimum') ? 'optimum' : null;
+    }
+    const panel = document.getElementById('ndvi-panel');
+    if (panel.classList.contains('design-mode')) return agentState.i >= handoffAt ? 'design' : null;
+    const farmOpen = !!selectedFarmFeature && !panel.classList.contains('cell-mode');
+    return ((turn.id === 'yieldtool' && !agentState.yieldMetric) || agentState.reopenYield) && farmOpen ? 'yield' : null;
+}
+const AGENT_TOOL_DEFS = {
+    yield: { name: 'Satellite yield assessment', go: () => 'Use peak NDVI as the yield measure' },
+    optimum: { name: 'Optimum vegetation cover', go: () => `Use ${optimumPct()}% as the target` },
+    design: { name: 'Spatial design', go: () => 'Finish this design' },
+};
+function agentToolBand(id) { return `${AGENT_TOOL_ICON}<span>Tool &middot; ${AGENT_TOOL_DEFS[id].name}</span>`; }
+function syncToolRunning() {
+    const pTool = agentToolIn('panel'), dTool = agentToolIn('dialog');
+    const panel = document.getElementById('ndvi-panel');
+    panel.classList.toggle('agent-tool', !!pTool);
+    ycDialog.classList.toggle('agent-tool', !!dTool);
+    agentState.panelTool = pTool; agentState.dialogTool = dTool;
+    if (pTool) {
+        document.getElementById('tool-band').innerHTML = agentToolBand(pTool);
+        document.getElementById('tool-go').textContent = AGENT_TOOL_DEFS[pTool].go();
+    }
+    if (dTool) {
+        document.getElementById('yc-tool-band').innerHTML = agentToolBand(dTool);
+        document.getElementById('yc-tool-go').textContent = AGENT_TOOL_DEFS[dTool].go();
+    }
+    const active = dTool || pTool;
+    agentUi.panel.classList.toggle('tool-running', !!active);
+    if (active) document.getElementById('agent-run-name').textContent = AGENT_TOOL_DEFS[active].name;
+    const running = pTool === 'yield';
+    if (running && !agentState.toolWasRunning) {
+        // Entering the yield tool: the cell colourings are not needed, so hide them (restored on leaving), and zoom
+        // to the grid cell that encloses the farm.
+        agentState.savedCellLayer = document.getElementById('reforest-toggle').checked ? 'reforest-toggle' : document.getElementById('forest-cells-toggle').checked ? 'forest-cells-toggle' : null;
+        agentSetRadio('cell-layer-none');
+        agentZoomToFarmCell(selectedFarmFeature);
+    } else if (!running && agentState.toolWasRunning && agentState.savedCellLayer) {
+        agentSetRadio(agentState.savedCellLayer);
+        agentState.savedCellLayer = null;
+    }
+    agentState.toolWasRunning = running;
+}
+// Decision: the tool's result is accepted and the agent moves on (or, when the tool was opened again from "Decisions so
+// far", the decision is updated and the agent stays where it is). Return: the tool is left and the agent asks again.
+const AGENT_TOOL_TURN = { yield: 'yieldtool', optimum: 'optimum', design: 'handoff' };
+function agentToolDecide(id) {
+    if (agentState.busy) return;
+    let reply = '';
+    if (id === 'yield') {
+        agentState.yieldMetric = 'peak NDVI'; // the one metric the tool offers so far
+        agentSetCheck('yield-toggle', true);
+        reply = 'Peak NDVI as yield';
+    } else if (id === 'optimum') {
+        document.getElementById('yield-chart-close').click();
+        agentSetRadio('reforest-toggle');
+        reply = `${optimumPct()}% target`;
+    } else if (id === 'design') {
+        clearGridCell(true);
+        reply = 'Cell designed';
+    }
+    agentState.reopenYield = false;
+    const own = AGENT_TURNS[agentState.i].id === AGENT_TOOL_TURN[id];
+    if (own) agentState.hist.push({ id: AGENT_TOOL_TURN[id], reply, tool: id });
+    else { const h = agentState.hist.find((x) => x.id === AGENT_TOOL_TURN[id]); if (h) h.reply = reply; }
+    syncToolRunning();
+    agentShow(own ? agentState.i + 1 : agentState.i);
+}
+function agentToolReturn(id) {
+    if (agentState.busy) return;
+    agentState.reopenYield = false;
+    if (id === 'yield') clearSelection();
+    else if (id === 'optimum') document.getElementById('yield-chart-close').click();
+    else if (id === 'design') clearGridCell(true);
+    syncToolRunning();
+    agentShow(agentState.i);
+}
+// Open a tool again from its chip in "Decisions so far".
+function agentReopenTool(id) {
+    if (id === 'optimum') {
+        openYieldChart().then(() => document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click());
+    } else {
+        agentState.reopenYield = id === 'yield';
+        agentUi.thread.innerHTML = `<div class="ag-msg">${id === 'yield' ? 'Click a farm to look at its satellite record again.' : 'Click a grid cell, then start its spatial design again.'}</div>`;
+        agentUi.replies.innerHTML = '';
+    }
+}
+document.getElementById('tool-go').addEventListener('click', () => agentToolDecide(agentState.panelTool));
+document.getElementById('tool-back').addEventListener('click', () => agentToolReturn(agentState.panelTool));
+document.getElementById('yc-tool-go').addEventListener('click', () => agentToolDecide(agentState.dialogTool));
+document.getElementById('yc-tool-back').addEventListener('click', () => agentToolReturn(agentState.dialogTool));
+new MutationObserver(syncToolRunning).observe(ycDialog, { attributes: true, attributeFilter: ['hidden'] });
+document.getElementById('reforest-target').addEventListener('input', () => { if (agentState.dialogTool) document.getElementById('yc-tool-go').textContent = AGENT_TOOL_DEFS.optimum.go(); }); // the button names the value
+function agentZoomToFarmCell(farm) {
+    const center = getCenter(farm.getGeometry().getExtent());
+    const cell = gridSizeMeters ? gridCellAt(center) : null;
+    const extent = cell ? new Polygon([cell.ring]).getExtent() : farm.getGeometry().getExtent();
+    const panel = document.getElementById('ndvi-panel').getBoundingClientRect();
+    map.getView().fit(extent, { padding: [50, 50, 120, Math.round(Math.min(panel.right + 40, window.innerWidth * 0.55))], maxZoom: 17, duration: 500 });
+}
+function refreshToolCards() {
+    const d = agentUi.thread.querySelector('.ag-tool[data-tool="design"]');
+    if (d) d.outerHTML = designToolCard();
+    const y = agentUi.thread.querySelector('.ag-tool[data-tool="yield"]');
+    if (y) y.outerHTML = yieldToolCard();
+    syncToolRunning();
+}
+new MutationObserver(refreshToolCards).observe(document.getElementById('ndvi-panel'), { attributes: true, attributeFilter: ['class', 'style'] });
+agentUi.thread.addEventListener('click', (event) => {
+    const b = event.target.closest('.ag-tool-open');
+    if (!b) return;
+    if (b.dataset.tool === 'optimum') {
+        openYieldChart().then(() => document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click());
+    } else if (b.dataset.tool === 'design') {
+        document.getElementById('cell-zoom-button').click();
+    }
+});
+const AGENT_TURNS = [
+    {
+        id: 'sites', work: 'Finding your farms',
+        async prepare() {
+            if (!current_user && !agentState.demo) { agentState.waiting = true; return { html: 'Hi. Sign in (top right) and I will find the farms that supply the Star of the West mill.', replies: [] }; }
+            agentState.waiting = false;
+            if (!agentState.sites) {
+                agentSay('<div class="ag-work"><i></i>Finding your farms…</div>');
+                await loadEveryFarm();
+                await new Promise((r) => setTimeout(r, 300));
+                agentState.sites = agentSummariseSites();
+            }
+            const st = agentState.sites;
+            const top = st.crops.slice(0, 3).map(([c, ha]) => `${escapeHtml(c.toLowerCase())}`).join(', ');
+            return { html: `Hi. I found <b>${st.n.toLocaleString('en-US')} farms</b> supplying the Star of the West mill, about <b>${fmtHa(st.ha)} ha</b>${top ? ` of ${top}` : ''}. Shall I analyse these, or do you want to bring your own?`,
+                replies: ['Use these farms', 'Upload my own'] };
+        },
+        async apply(reply) {
+            agentSetCheck('farms-toggle', true);
+            if (reply === 'Upload my own') { agentState.note = 'Uploading your own farms is not built yet, so we will stay with the mill farms.'; }
+        },
+    },
+    {
+        id: 'crop', work: 'Filtering the farms',
+        skip: () => !agentState.sites || agentState.sites.crops.length < 2,
+        async prepare() {
+            const note = agentState.note ? agentState.note + ' ' : '';
+            agentState.note = '';
+            const crops = agentState.sites.crops.slice(0, 3).map(([c]) => c);
+            return { html: `${note}Which crop should I focus on?`, replies: ['All crops', ...crops] };
+        },
+        async apply(reply) {
+            fillYieldChartCrops();
+            const sel = document.getElementById('farm-crop-filter');
+            sel.value = reply === 'All crops' ? '' : reply;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+    },
+    {
+        id: 'grid', work: 'Building the grid',
+        async prepare() {
+            const note = agentState.note ? agentState.note + ' ' : '';
+            agentState.note = '';
+            const fs = agentMatchingFarms();
+            return { html: `${note}${fs.length ? `That is <b>${fs.length.toLocaleString('en-US')} farms</b>, ${fmtHa(agentHa(fs))} ha. ` : ''}They are in the US, so I will divide them into <b>BLM grid cells</b>, about one mile square. Outside the US I would use 1 km cells.`,
+                replies: ['Go with BLM cells', 'Use 1 km cells instead'] };
+        },
+        async apply(reply) {
+            // Choosing the grid goes to a fixed view over the NDVI data cube, close enough for the cells to be drawn.
+            map.getView().animate({ center: [-83.679787, 43.327316], zoom: 14.22, duration: 600 });
+            await new Promise((r) => setTimeout(r, 650));
+            agentSetGrid(reply === 'Use 1 km cells instead' ? 1 : 3);
+        },
+    },
+    {
+        id: 'landcover', work: 'Measuring land cover',
+        async prepare() {
+            return { html: 'For each cell I measure how much is forest, using <b>NLCD 2024</b> land cover at 30 m. Do you want to see it?',
+                replies: ['Show forest cover', 'Show land cover', 'Carry on'] };
+        },
+        async apply(reply) {
+            if (reply === 'Show forest cover') agentSetRadio('forest-cells-toggle');
+            if (reply === 'Show land cover') agentSetCheck('nlcd-toggle', true);
+        },
+    },
+    {
+        id: 'yield', work: 'Choosing the yield method',
+        async prepare() {
+            return { html: 'There are two ways to estimate crop yield. The first is to use <b>field sample data</b>. The second is to use <b>satellite data</b>. Which would you like to use?',
+                replies: ['Use satellite data', 'Use field sample data'] };
+        },
+        async apply(reply) {
+            if (reply === 'Use field sample data') agentState.note = 'Uploading field sample data is not built yet, so we will use satellite data.';
+        },
+    },
+    {
+        id: 'yieldtool', work: '',
+        async prepare() {
+            const note = agentState.note ? agentState.note + ' ' : '';
+            agentState.note = '';
+            agentState.yieldMetric = null;
+            agentSetCheck('farms-toggle', true);
+            return { html: `${note}For this I will use my <b>satellite yield assessment</b> tool. Click a farm on the map and look through its satellite record in the panel, to decide which measure best stands in for crop yield.</div>${yieldToolCard()}<div class="ag-msg" style="display:none">`, replies: [] };
+        },
+        async apply() {},
+    },
+    {
+        id: 'optimum', work: 'Setting the target',
+        async prepare() {
+            const note = agentState.note ? agentState.note + ' ' : '';
+            agentState.note = '';
+            const intro = `${note}Next I will use my <b>optimum vegetation cover</b> tool: the share of forest at which total production is highest, once the cropland given up to trees is counted.`;
+            agentUi.thread.innerHTML = `<div class="ag-msg">${intro}</div>` + optimumToolCard('running');
+            await new Promise((r) => setTimeout(r, 1100));
+            return { html: `${intro}</div>${optimumToolCard('done')}<div class="ag-msg">The optimum is a set <b>${optimumPct()}%</b> for now, until the curve is fitted from the data. You can change it in the tool. Use it as the target?`,
+                replies: [`Use ${optimumPct()}%`, 'Open the tool first'] };
+        },
+        async apply(reply) {
+            if (reply === 'Open the tool first') {
+                await openYieldChart();
+                document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click();
+                return 'stay';
+            }
+            agentSetRadio('reforest-toggle');
+        },
+    },
+    {
+        id: 'handoff', work: '',
+        async prepare() {
+            return { html: `The cells are now coloured by how much forest they need to reach the target: <b>green cells need more forest</b>, orange ones have too much. For each cell I will use my <b>spatial design</b> tool, which places the trees and shelter belts. <b>Click a cell</b> to start.</div>${designToolCard()}<div class="ag-msg">Rolling out to all cells comes next.`, replies: [] };
+        },
+        async apply() {},
+    },
+    {
+        id: 'rollout', work: '',
+        async prepare() {
+            return { html: 'That cell is designed. <b>Rolling out to all cells</b>, working with the neighbouring cells, is the next step and is not built yet. You can click another cell to design it too.', replies: [] };
+        },
+        async apply() {},
+    },
+];
+async function agentShow(i) {
+    const token = ++agentState.token;
+    while (i < AGENT_TURNS.length - 1 && AGENT_TURNS[i].skip && AGENT_TURNS[i].skip()) i++;
+    if (agentState.toolWasRunning) { agentState.toolWasRunning = false; if (agentState.savedCellLayer) { agentSetRadio(agentState.savedCellLayer); agentState.savedCellLayer = null; } }
+    agentState.i = i;
+    agentUi.panel.classList.remove('tool-running');
+    document.getElementById('ndvi-panel').classList.remove('agent-tool');
+    ycDialog.classList.remove('agent-tool');
+    agentUi.replies.innerHTML = '';
+    let q;
+    try { q = await AGENT_TURNS[i].prepare(); }
+    catch (e) { console.error('Agent turn failed:', e); q = { html: 'I could not load your farms just now. Check that you are signed in and try again.', replies: ['Try again'], retry: true }; }
+    if (token !== agentState.token) return;
+    agentRender(q);
+    syncToolRunning();
+}
+async function agentAnswer(reply, q) {
+    if (agentState.busy) return;
+    if (q && q.retry) { agentShow(agentState.i); return; }
+    agentState.busy = true;
+    const turn = AGENT_TURNS[agentState.i];
+    agentState.hist.push({ id: turn.id, reply });
+    agentUi.replies.innerHTML = '';
+    agentUi.thread.innerHTML = `<div class="ag-msg me"><span>${escapeHtml(reply)}</span></div>` + (turn.work ? `<div class="ag-work"><i></i>${turn.work}…</div>` : '');
+    let outcome;
+    try { outcome = await turn.apply(reply); } catch (e) { console.error('Agent step failed:', e); }
+    await new Promise((r) => setTimeout(r, 500));
+    agentState.busy = false;
+    if (outcome === 'stay') { agentState.hist.pop(); agentShow(agentState.i); } // e.g. "show me the chart": ask the same question again
+    else agentShow(agentState.i + 1);
+}
+agentUi.past.addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip || agentState.busy) return;
+    const k = Number(chip.dataset.k);
+    const h = agentState.hist[k];
+    if (h.tool) { agentReopenTool(h.tool); return; } // a tool's decision opens that tool again
+    agentState.hist = agentState.hist.slice(0, k);
+    agentShow(AGENT_TURNS.findIndex((t) => t.id === h.id));
+}, true);
+document.getElementById('agent-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = agentUi.free.value.trim();
+    if (!text || agentState.busy) return;
+    agentUi.free.value = '';
+    const buttons = [...agentUi.replies.querySelectorAll('button')];
+    const hit = buttons.find((b) => text.toLowerCase().includes(b.textContent.toLowerCase()) || b.textContent.toLowerCase().includes(text.toLowerCase()));
+    if (hit) hit.click();
+    else if (buttons.length) {
+        const keep = agentUi.thread.innerHTML;
+        agentUi.thread.innerHTML = keep + '<div class="ag-msg">I can only act on the suggested replies for now. Pick one of them.</div>';
+    }
+});
+// The layers box shows the crop choice only while farm boundaries are on, and the forest-only and opacity
+// controls only while the land cover layer is on.
+function syncLayersBox() {
+    document.getElementById('lb-crop').hidden = !document.getElementById('farms-toggle').checked;
+    document.getElementById('lb-nlcd').hidden = !document.getElementById('nlcd-toggle').checked;
+}
+['farms-toggle', 'nlcd-toggle'].forEach((id) => document.getElementById(id).addEventListener('change', syncLayersBox));
+syncLayersBox();
+document.getElementById('agent-layers').addEventListener('click', (event) => {
+    const open = document.getElementById('grid-selector').classList.toggle('open');
+    event.currentTarget.setAttribute('aria-expanded', String(open));
+});
+document.getElementById('agent-collapse').addEventListener('click', (event) => {
+    const c = agentUi.panel.classList.toggle('collapsed');
+    event.currentTarget.innerHTML = c ? '+' : '&minus;';
+    if (c) { document.getElementById('grid-selector').classList.remove('open'); document.getElementById('agent-layers').setAttribute('aria-expanded', 'false'); }
+});
+window.addEventListener('sotw-auth', () => { if (current_user && agentState.waiting && !agentState.busy) agentShow(agentState.i); });
+agentShow(0);
+if (IS_LOCAL_DEV) {
+    // Test hook (localhost only): pretend a few sites are loaded so the conversation can be tried without signing in.
+    window.__agent = { map, state: agentState, turns: AGENT_TURNS, show: agentShow, async cube() { return cubeBoundsLonLat(await loadNdviData()); }, demo() {
+        const crops = ['WHEAT', 'BARLEY', 'WHEAT', 'OATS', 'WHEAT', 'BARLEY'];
+        crops.forEach((crop, k) => {
+            const lon = -119.2 + k * 0.05, lat = 46.2 + (k % 2) * 0.04;
+            const f = new Feature({ geometry: new Polygon([[[lon, lat], [lon + 0.03, lat], [lon + 0.03, lat + 0.02], [lon, lat + 0.02], [lon, lat]]]), CROP: crop, ACRES: 250 + k * 40, FIELD_ID: `demo${k}` });
+            farmSource.addFeature(f);
+        });
+        agentState.demo = true;
+        agentState.sites = agentSummariseSites();
+        agentShow(0);
+    } };
+}

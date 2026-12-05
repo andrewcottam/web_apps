@@ -17,7 +17,7 @@
       left: 0;
       width: 100%;
       height: 100%;
-      background-color: lightblue;
+      background-color: #eef0f2;
     }
 
     #build-version {
@@ -150,6 +150,11 @@
       float: right; border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: #666;
     }
 
+    #setup-box { position: fixed; right: 20px; bottom: 56px; z-index: 950; display: flex; align-items: center; gap: 14px; max-width: min(440px, calc(100vw - 40px)); padding: 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
+    #setup-box[hidden] { display: none; }
+    #setup-box .setup-title { font-size: 13px; font-weight: 650; margin-bottom: 2px; }
+    #setup-box .setup-line { font-size: 12px; color: #777; line-height: 1.4; }
+    #setup-box .setup-spinner { flex: none; width: 24px; height: 24px; border: 3px solid #e3e3e3; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     #login-gate {
       position: fixed;
       inset: 0;
@@ -169,6 +174,7 @@
       text-align: center;
       min-width: 280px;
     }
+    #login-gate .gate-logo { display: block; height: 54px; width: auto; margin: 0 auto 18px; color: #2c4a6e; }
     #login-gate h1 { margin: 0 0 6px; font-size: 24px; font-weight: 650; color: #222; }
     #login-gate p { margin: 0 0 22px; font-size: 15px; color: #666; }
     #login-gate button {
@@ -179,20 +185,102 @@
     #login-gate button:hover:not(:disabled) { background: #f2f2f2; }
     #login-gate button:disabled { opacity: 0.5; cursor: default; }
 
+    #agent { position: absolute; bottom: 20px; left: 20px; z-index: 10; width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #444; }
     #grid-selector {
+      display: none;
       position: absolute;
-      bottom: 20px;
-      left: 20px;
-      z-index: 10;
+      bottom: calc(100% + 8px);
+      left: 0;
       background: white;
       border-radius: 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
       padding: 8px 12px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 13px;
       color: #444;
     }
+    #grid-selector.open { display: block; }
+    #agent-panel { background: white; border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); padding: 10px 14px 12px; }
+    #agent-panel .ag-head { display: flex; align-items: center; gap: 8px; }
+    #agent-panel .ag-av { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #e3f1e8; color: #3d7a55; display: inline-flex; align-items: center; justify-content: center; }
+    #agent-panel .ag-title { font-weight: 600; flex: 1; }
+    #agent-panel .ag-btn { border: 1px solid #d6d6d6; background: white; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; color: #555; cursor: pointer; }
+    #agent-panel #yield-chart-button { display: none; }
+    #agent-panel.show-optimizer #yield-chart-button { display: inline-block; }
+    #agent-panel #yield-chart-button { padding: 2px 10px; font-size: 12px; border-radius: 999px; border-color: #d6d6d6; }
+    #agent-panel #yield-chart-button.on { background: #e3f1e9; border-color: #2e6b4f; color: #1f4a35; }
+    #agent-panel #yield-chart-button:disabled { opacity: 0.45; cursor: default; }
+    #agent-panel .ag-btn:hover, #agent-panel .ag-btn[aria-expanded="true"] { background: #f2f2f2; }
+    #agent-panel .ag-icon { padding: 0; width: 22px; height: 22px; line-height: 1; font-size: 15px; }
+    #agent-panel.collapsed #agent-body { display: none; }
+    #agent-past { margin-top: 8px; font-size: 11px; color: #999; }
+    #agent-past:empty { display: none; }
+    #agent-past .chip { display: inline-block; margin: 0 4px 4px 0; padding: 1px 8px; border-radius: 999px; background: #f3f3f3; color: #666; font-size: 11px; cursor: pointer; border: none; font-family: inherit; }
+    #agent-past .chip:hover { background: #e8e8e8; }
+    #agent-past .chip.tool { display: inline-flex; align-items: center; gap: 4px; }
+    #agent-past .chip.tool svg { color: #888; }
+    .ag-msg { margin: 8px 0; line-height: 1.5; }
+    .ag-msg.me { text-align: right; }
+    .ag-msg.me span { display: inline-block; background: #f0f0f0; border-radius: 12px; padding: 4px 11px; }
+    .ag-work { font-size: 12px; color: #888; display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+    .ag-work i { width: 12px; height: 12px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
+    .ag-tool { margin: 8px 0; border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; overflow: hidden; }
+    .ag-tool-h { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: #666; border-bottom: 1px solid #ececec; }
+    .ag-tool-h svg { flex: none; color: #888; }
+    .ag-tool-h b { color: #333; font-weight: 600; flex: 1; }
+    .ag-tool-st { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #3d7a55; }
+    .ag-tool-st.wait { color: #888; }
+    .ag-tool-st i { width: 10px; height: 10px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
+    .ag-tool-b { padding: 6px 10px 8px; font-size: 12px; line-height: 1.5; color: #444; }
+    .ag-tool-b div span { display: inline-block; width: 44px; color: #999; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .ag-tool-open { margin: 0 10px 8px; border: 1px solid #cfcfcf; background: white; border-radius: 999px; padding: 2px 11px; font: inherit; font-size: 12px; color: #333; cursor: pointer; }
+    .ag-tool-open:hover { background: #eaf4ee; border-color: #8cbf9f; }
+    #agent-running { display: none; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+    #agent-panel.tool-running #agent-running { display: flex; }
+    #agent-panel.tool-running #agent-past, #agent-panel.tool-running #agent-thread, #agent-panel.tool-running #agent-replies, #agent-panel.tool-running #agent-form { display: none; }
+    #agent-running .ag-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #eeeeee; color: #555; font-size: 12px; font-weight: 600; }
+    #agent-running .ag-chip svg { color: #888; }
+    #agent-running .ag-spin { width: 11px; height: 11px; border: 2px solid #d4d4d4; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
+    #agent-running .ag-run-sub { font-size: 12px; color: #888; }
+    /* A tool the agent is running: a grey band with the tool icon at the top, and a common footer to leave it. */
+    .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: #eceff1; color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .tool-band svg { flex: none; color: #777; }
+    .tool-foot { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid #eee; background: white; }
+    .tool-foot button { padding: 4px 13px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; }
+    .tool-foot .tf-back { border: 1px solid #d6d6d6; background: white; color: #666; }
+    .tool-foot .tf-back:hover { background: #f2f2f2; }
+    .tool-foot .tf-go { border: 1px solid #8cbf9f; background: #eaf4ee; color: #1f4a35; font-weight: 600; }
+    .tool-foot .tf-go:hover { background: #dcefe3; }
+    .agent-tool > .tool-band, .agent-tool .tool-band.in { display: flex; }
+    .agent-tool > .tool-foot, .agent-tool .tool-foot.in { display: flex; }
+    #ndvi-panel > .tool-band { margin: -14px -18px 0; border-radius: 10px 10px 0 0; }
+    #ndvi-panel.agent-tool #ndvi-panel-header { margin-top: 0; border-radius: 0; }
+    #ndvi-panel > .tool-foot { margin: 10px -18px -14px; padding-right: 48px; border-radius: 0 0 10px 10px; }
+    #yield-chart-dialog .tool-band { border-radius: 12px 12px 0 0; }
+    #yield-chart-dialog.agent-tool #yield-chart-header { border-radius: 0; }
+    #yield-chart-dialog .tool-foot { border-radius: 0 0 12px 12px; }
+    #yield-chart-dialog.agent-tool #yield-chart-close { display: none; }
+    #agent-replies { margin-top: 4px; }
+    #agent-replies button { border: 1px solid #cfcfcf; background: white; border-radius: 999px; padding: 4px 12px; margin: 0 6px 6px 0; font: inherit; color: #333; cursor: pointer; }
+    #agent-replies button:hover { background: #eaf4ee; border-color: #8cbf9f; }
+    #agent-replies button:first-child { border-color: #8cbf9f; }
+    #agent-form { display: flex; gap: 6px; margin-top: 4px; }
+    #agent-form input { flex: 1; min-width: 0; border: 1px solid #d6d6d6; border-radius: 8px; padding: 5px 9px; font: inherit; }
+    #agent-form button { border: 1px solid #d6d6d6; background: white; border-radius: 8px; width: 30px; cursor: pointer; font-size: 14px; }
     #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
+    #grid-selector .lb-section + .lb-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee; }
+    #grid-selector .lb-layer { display: flex; align-items: center; gap: 8px; }
+    #grid-selector .lb-layer label { display: flex; align-items: center; gap: 6px; flex: 1; white-space: nowrap; cursor: pointer; font-weight: 600; }
+    #grid-selector .lb-layer input[type="range"] { width: 60px; flex: none; }
+    #grid-selector .lb-pct { width: 34px; text-align: right; color: #777; font-size: 12px; }
+    #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #444; font-size: 12px; cursor: pointer; }
+    #grid-selector .lb-sub { padding: 4px 0 0 20px; }
+    #grid-selector .lb-legend { padding-left: 20px; font-size: 11px; color: #777; }
+    #grid-selector .lb-legend[hidden] { display: none; }
+    #grid-selector .lb-sw { flex: none; width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.2); }
+    #grid-selector input[type="checkbox"] { cursor: pointer; accent-color: #6b9b5e; margin: 0; }
+    #grid-selector #farm-crop-filter { font-size: 12px; line-height: 1.3; padding: 1px 3px; border: 1px solid #ccc; border-radius: 4px; background: white; color: #444; }
+    #grid-selector #farms-note { color: #b3261e; font-size: 12px; padding-left: 20px; }
+    #grid-selector #farms-note[hidden], #grid-selector .lb-sub[hidden] { display: none; }
     #grid-selector label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
     #grid-selector .info-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border: 1px solid #999; border-radius: 50%; font-size: 10px; font-weight: 600; color: #555; cursor: help; vertical-align: 1px; }
     #grid-selector .info-tip .info-tip-text { display: none; position: absolute; left: -6px; top: 22px; width: 230px; padding: 8px 10px; background: #333; color: white; border-radius: 6px; font-size: 11px; font-weight: 400; line-height: 1.4; z-index: 30; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
@@ -295,9 +383,22 @@
     #cell-design .cd-ramp-note { text-align: left; width: auto; white-space: nowrap; }
     #cell-design .cd-val .cd-grad { display: block; margin-left: auto; }
     #cell-design .cd-grad { display: inline-block; width: 46px; height: 8px; border-radius: 4px; }
-    #cell-design .cd-msg { position: absolute; left: 0; right: 34px; bottom: 6px; height: 26px; box-sizing: border-box; border-top: 1px solid #e4e4e4; display: flex; align-items: center; }
+    #cell-design .cd-msg { position: absolute; left: 0; right: 34px; bottom: -10px; height: 42px; box-sizing: border-box; border-top: 1px solid #e4e4e4; display: flex; align-items: center; }
     #cell-design .cd-msg .cd-windnote { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: #666; font-size: 11px; }
     #cell-design .cd-msg .cd-help { margin: 0 2px 0 0; }
+    #cell-design .cd-help { position: relative; }
+    #cell-design .cd-help .cd-tip { display: none; position: absolute; left: -8px; bottom: calc(100% + 10px); width: 380px; box-sizing: border-box; padding: 10px 13px; background: white; color: #444; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.06); font-size: 12px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; text-transform: none; letter-spacing: normal; cursor: default; z-index: 60; }
+    #cell-design .cd-help:hover .cd-tip, #cell-design .cd-help:focus .cd-tip { display: block; }
+    #cell-design .cd-help .cd-tip::after { content: ""; position: absolute; left: 12px; top: 100%; border: 6px solid transparent; border-top-color: white; }
+    #cell-design .cd-tip b { display: block; margin-bottom: 4px; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    #cell-design .cd-tip p { margin: 0 0 7px; }
+    #cell-design .cd-tip p:last-child { margin-bottom: 0; }
+    #cell-design .cd-tip p b { display: inline; margin: 0 5px 0 0; }
+    #cell-design .cd-cbi { display: inline-flex; align-items: baseline; gap: 5px; }
+    #cell-design .cd-cbi + .cd-cbi { margin-left: 28px; }
+    #cell-design .cd-cbl { color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    #cell-design .cd-cbi b { color: #333; font-size: 12px; font-weight: 700; }
+    #cell-design .cd-cbs { color: #888; font-size: 11px; }
     #cell-design .cd-msg .cd-verdict { margin: 0; padding: 3px 9px; white-space: nowrap; font-size: 12px; }
     #cell-zoom-button { padding: 6px 14px; border: 1px solid #2c4a6e; border-radius: 8px; background: #2c4a6e; color: white; font-size: 13px; cursor: pointer; }
     #cell-zoom-button:hover { background: #3a5d89; }
@@ -728,7 +829,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-DJ6KRvYj.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-3enAeTQl.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -736,7 +837,46 @@
   <div class="map" id="map"></div>
   <div id="farm-hover-tip" hidden></div>
   <div id="build-version"></div>
+  <div id="agent">
   <div id="grid-selector">
+    <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="farms-toggle" checked> Farm boundaries</label>
+        <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span></div>
+      <div id="farms-note" hidden>Sign in (top right) to see these</div>
+      <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select></div>
+    </div>
+    <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="lb-grid"> Grid cells</label></div>
+      <div id="lb-grid-sub" class="lb-sub">
+        <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover (% of cell)</label>
+        <label class="lb-row"><input type="checkbox" id="lb-reforest"> Reforestation target</label>
+        <div id="lb-reforest-legend" class="lb-legend" hidden><span style="color:#238b45">&#9632;</span> add vegetation &nbsp; <span style="color:#d94801">&#9632;</span> remove vegetation</div>
+      </div>
+    </div>
+    <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="nlcd-toggle"> Land cover (2024)</label>
+        <input type="range" id="nlcd-opacity" class="ndvi-settings-slim" min="0" max="100" value="75" aria-label="Land cover opacity"><span class="lb-pct"><span id="nlcd-opacity-value">75</span>%</span></div>
+      <div id="lb-nlcd" class="lb-sub">
+        <label class="lb-row"><input type="checkbox" id="nlcd-all" checked> All classes</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="0" checked><span class="lb-sw" style="background:rgb(71, 107, 160)"></span>Open water</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="1" checked><span class="lb-sw" style="background:rgb(221, 201, 201)"></span>Developed, open space</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="2" checked><span class="lb-sw" style="background:rgb(216, 147, 130)"></span>Developed, low</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="3" checked><span class="lb-sw" style="background:rgb(237, 0, 0)"></span>Developed, medium</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="4" checked><span class="lb-sw" style="background:rgb(170, 0, 0)"></span>Developed, high</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="5" checked><span class="lb-sw" style="background:rgb(178, 173, 163)"></span>Barren</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="6" checked><span class="lb-sw" style="background:rgb(104, 170, 99)"></span>Deciduous forest</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="7" checked><span class="lb-sw" style="background:rgb(28, 99, 48)"></span>Evergreen forest</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="8" checked><span class="lb-sw" style="background:rgb(181, 201, 142)"></span>Mixed forest</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="9" checked><span class="lb-sw" style="background:rgb(204, 186, 124)"></span>Shrub</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="10" checked><span class="lb-sw" style="background:rgb(226, 226, 193)"></span>Grassland</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="11" checked><span class="lb-sw" style="background:rgb(219, 216, 61)"></span>Pasture and hay</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="12" checked><span class="lb-sw" style="background:rgb(170, 112, 40)"></span>Cultivated crops</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="13" checked><span class="lb-sw" style="background:rgb(186, 216, 234)"></span>Woody wetlands</label>
+        <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="14" checked><span class="lb-sw" style="background:rgb(112, 163, 186)"></span>Emergent wetlands</label>
+      </div>
+    </div>
+    <div id="agent-hidden" hidden>
+      <button type="button" id="yield-chart-button" disabled title="Yield, total production and the optimum natural vegetation cover (available once the analysis has finished)">Optimizer</button>
     <div class="grid-title">Grid
       <span class="info-tip" tabindex="0" aria-label="About the BLM grid">i
         <span class="info-tip-text"><b>BLM</b> is the US Public Land Survey grid: sections, about one mile square, from the Bureau of Land Management's public survey data. Its lines follow the real survey lines that roads and field boundaries are laid out on, so it lines up with fields on the ground. US coverage only.</span>
@@ -754,9 +894,6 @@
     </div>
     <div id="grid-note" hidden>Zoom in to see this grid</div>
 
-    <div class="grid-title" style="margin-top:8px">Crop type</div>
-    <div><select id="farm-crop-filter" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select></div>
-
     <div class="grid-title" style="margin-top:8px">Colour grid cells by</div>
     <div id="cell-layer-options">
     <label><input type="radio" name="cell-layer" id="cell-layer-none" value="none" checked> Off</label>
@@ -768,9 +905,6 @@
     </div>
     <div id="forest-cells-note" style="color:#666;font-size:12px;padding-left:22px" hidden></div>
 
-    <div class="grid-title" style="margin-top:8px">Layers</div>
-    <label><input type="checkbox" id="farms-toggle" checked> Farm boundaries</label>
-    <div id="farms-note" hidden style="color:#b3261e;font-size:12px">Sign in (top right) to see these</div>
     <div id="yield-options">
       <label style="padding-left:22px"><input type="checkbox" id="yield-toggle" disabled> Yield proxy (peak NDVI)
         <button type="button" id="yield-info-button" title="About the yield proxy" aria-label="About the yield proxy"
@@ -778,14 +912,25 @@
       </label>
       <div id="yield-note" hidden style="padding-left:44px;font-size:11px;color:#888"></div>
     </div>
-    <label><input type="checkbox" id="nlcd-toggle"> NLCD land cover 2024</label>
-    <label style="padding-left:22px"><input type="checkbox" id="nlcd-forest-only"> Forest classes only</label>
-    <label id="nlcd-opacity-row" style="padding-left:22px"><input type="range" id="nlcd-opacity" min="0" max="100" value="75" style="width:90px"> <span id="nlcd-opacity-value">75</span>%</label>
-    <div style="margin-top:8px"><button type="button" id="yield-chart-button" disabled title="Yield, total production and the optimum natural vegetation cover (available once the analysis has finished)">Natural vegetation cover optimizer</button></div>
+    </div>
+  </div>
+  <div id="agent-panel">
+    <div class="ag-head"><span class="ag-av"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span><span class="ag-title">Agent</span>
+      <button type="button" id="agent-layers" class="ag-btn" aria-expanded="false">Layers</button>
+      <button type="button" id="agent-collapse" class="ag-btn ag-icon" title="Minimise" aria-label="Minimise">&minus;</button></div>
+    <div id="agent-body">
+      <div id="agent-running"><span class="ag-chip"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></svg><span id="agent-run-name">Tool</span><span class="ag-spin"></span></span><span class="ag-run-sub">Running. I will carry on when the tool is finished.</span></div>
+      <div id="agent-past"></div>
+      <div id="agent-thread"></div>
+      <div id="agent-replies"></div>
+      <form id="agent-form"><input id="agent-free" type="text" placeholder="Or tell the agent what you want" autocomplete="off"><button type="submit" aria-label="Send">&#8593;</button></form>
+    </div>
+  </div>
   </div>
 
   <div id="yield-chart-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="yield-chart-title">
     <div class="info-card">
+      <div class="tool-band in" id="yc-tool-band"></div>
       <div id="yield-chart-header">
         <h2 id="yield-chart-title">Natural vegetation cover optimizer</h2>
         <button type="button" id="yield-chart-close" aria-label="Close">&times;</button>
@@ -805,6 +950,7 @@
         <div id="yield-chart-note"></div>
         <a href="#" id="yield-chart-howto">How are these values calculated?</a>
       </div>
+      <div class="tool-foot in" id="yc-tool-foot"><button type="button" class="tf-back" id="yc-tool-back">Return to agent</button><button type="button" class="tf-go" id="yc-tool-go"></button></div>
     </div>
   </div>
 
@@ -850,9 +996,19 @@
 
   <div id="login-gate">
     <div class="gate-card">
+      <svg width="306" height="183" viewBox="0 0 306 183" xmlns="http://www.w3.org/2000/svg" class="gate-logo" role="img" aria-label="Restor"><path fill="currentColor" d="M38.692 78.216h8.507c4.673 0 7.995.403 9.967 1.245 1.972.841 3.578 2.232 4.783 4.172s1.825 4.245 1.825 6.88c0 2.782-.657 5.124-2.008 6.991-1.314 1.867-3.322 3.294-6.024 4.246l10.004 18.812h-8.762l-9.493-17.934h-.73v17.934h-8.033V78.216zM46.76 94.76h2.519c2.556 0 4.308-.33 5.294-1.025s1.46-1.793 1.46-3.367c0-.915-.255-1.72-.73-2.415s-1.132-1.172-1.935-1.464-2.264-.44-4.418-.44h-2.19zm31.325-16.543h23.075v7.906H86.082v7.649h15.079v7.759H86.082v11.126h15.079v7.906H78.086V78.216Zm61.082 5.746-5.951 5.27c-2.081-2.927-4.235-4.391-6.389-4.391-1.059 0-1.935.292-2.593.841-.657.55-1.022 1.208-1.022 1.904 0 .695.256 1.39.73 2.013.658.841 2.629 2.671 5.915 5.453 3.067 2.562 4.929 4.209 5.586 4.867 1.643 1.648 2.775 3.221 3.469 4.722.693 1.5 1.022 3.147 1.022 4.941 0 3.477-1.205 6.331-3.578 8.601-2.41 2.269-5.513 3.403-9.383 3.403-2.994 0-5.623-.732-7.85-2.232-2.227-1.464-4.162-3.807-5.732-6.954l6.754-4.099q3.067 5.6 7.01 5.599c1.388 0 2.556-.402 3.469-1.207.949-.805 1.424-1.72 1.424-2.782 0-.951-.365-1.903-1.059-2.891-.694-.952-2.264-2.416-4.674-4.392-4.6-3.77-7.594-6.661-8.908-8.71-1.351-2.05-2.008-4.1-2.008-6.113 0-2.928 1.132-5.453 3.359-7.54 2.227-2.085 5.002-3.147 8.251-3.147 2.118 0 4.126.476 6.024 1.464 1.826.988 3.907 2.782 6.134 5.38m10.113-5.746h23.367v7.942h-7.704v34.404h-8.141V86.158h-7.485v-7.942zm53.999-1.098c5.988 0 11.099 2.16 15.407 6.515 4.309 4.355 6.463 9.626 6.463 15.847q0 9.278-6.353 15.701c-4.235 4.283-9.383 6.405-15.444 6.405-6.353 0-11.61-2.196-15.809-6.588s-6.28-9.625-6.28-15.664c0-4.063.986-7.76 2.921-11.163 1.972-3.404 4.637-6.075 8.069-8.088 3.395-1.94 7.083-2.965 11.026-2.965m-.109 7.906c-3.907 0-7.193 1.354-9.858 4.099-2.665 2.708-3.98 6.185-3.98 10.394 0 4.685 1.68 8.381 5.039 11.126q3.888 3.184 8.981 3.184c3.797 0 7.047-1.39 9.748-4.135 2.702-2.782 4.016-6.186 4.016-10.212s-1.35-7.43-4.052-10.248-5.988-4.208-9.894-4.208m34.21-6.808h8.507c4.673 0 7.995.403 9.967 1.245 1.971.841 3.578 2.232 4.783 4.172s1.825 4.245 1.825 6.88c0 2.782-.657 5.124-2.008 6.991-1.314 1.867-3.322 3.294-6.024 4.246l10.004 18.812h-8.799l-9.493-17.934h-.73v17.934h-8.032V78.216Zm8.032 16.543h2.519c2.556 0 4.308-.33 5.294-1.025s1.461-1.793 1.461-3.367a4.2 4.2 0 0 0-.731-2.415c-.474-.696-1.131-1.172-1.935-1.464-.803-.293-2.263-.44-4.417-.44h-2.191z"></path><path fill="#FFDE66" d="M4.226 183a4.26 4.26 0 0 1-2.994-1.244 4.24 4.24 0 0 1-1.204-3.477L20.765 3.736A4.29 4.29 0 0 1 22.481.808a4.28 4.28 0 0 1 3.323-.732L280.79 51.828a4.22 4.22 0 0 1 3.25 3.11l21.833 87.107a4.28 4.28 0 0 1-.621 3.441 4.23 4.23 0 0 1-2.957 1.793L4.701 182.963c-.146.037-.329.037-.475.037M28.616 9.3 9.045 173.96l287.481-34.513-20.007-79.86L28.615 9.299Z"></path></svg>
       <h1>Restor Intelligence</h1>
       <p>Optimizing yields through vegetation restoration</p>
       <button id="gate-login-button" type="button" disabled>Sign in with Google</button>
+    </div>
+  </div>
+
+  <div id="setup-box" hidden>
+    <span class="setup-spinner"></span>
+    <div>
+      <div class="setup-title">Setting up for the first time</div>
+      <div id="setup-progress" class="setup-line">Downloading the satellite data…</div>
+      <div class="setup-line">This only happens once. It will be much faster next time.</div>
     </div>
   </div>
 
@@ -867,6 +1023,7 @@
   </div>
 
   <div id="ndvi-panel">
+    <div class="tool-band" id="tool-band"></div>
     <div id="ndvi-panel-header">
       <span id="ndvi-panel-title">NDVI timeseries</span>
       <div id="ndvi-panel-header-buttons">
@@ -941,6 +1098,13 @@
           <span><span id="ndvi-settings-dim-value">10</span>%</span>
         </label>
       </div>
+      <div class="ndvi-settings-group dim-group">
+        <div class="ndvi-settings-label">Base map transparency</div>
+        <label class="ndvi-settings-row" title="Make the satellite imagery more transparent to see the data layers more clearly">
+          <input type="range" id="ndvi-settings-base" class="ndvi-settings-slim" min="0" max="100" value="0">
+          <span><span id="ndvi-settings-base-value">0</span>%</span>
+        </label>
+      </div>
       </div>
       <details id="ndvi-settings-advanced">
         <summary>Advanced settings</summary>
@@ -970,6 +1134,7 @@
         </div>
       </details>
     </div>
+    <div class="tool-foot" id="tool-foot"><button type="button" class="tf-back" id="tool-back">Return to agent</button><button type="button" class="tf-go" id="tool-go"></button></div>
     <div id="ndvi-panel-footer">
       <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
         <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
