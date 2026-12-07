@@ -3946,8 +3946,16 @@ async function enterCellDesign() {
         if (token === designState.token) renderDesignPanel(`Could not read land cover: ${e && e.message || e}`);
     }
 }
+// The design hides the farm boundaries; they come back when it is left, so farms can be clicked again.
+function restoreFarmsAfterDesign() {
+    if (!designState.farmsHidden) return;
+    designState.farmsHidden = false;
+    const t = document.getElementById('farms-toggle');
+    if (!t.checked) { t.checked = true; t.dispatchEvent(new Event('change')); }
+}
 function leaveCellDesign() {
     designState.token++;
+    restoreFarmsAfterDesign();
     setDesignScrim(null);
     const had = !!designState.data;
     designState.data = null; designState.step = 'baseline'; designState.yield = null; designState.plant = null; designState.wind = null; designState.shelter = null; designState.edit = null; designState.showBy = {}; designState.show = designShowDefaults('baseline');
@@ -3968,7 +3976,7 @@ document.getElementById('cell-zoom-button').addEventListener('click', () => {
     if (!cellState.ring) return;
     cellState.zoomed = true; // drop the yellow wash now we're in the cell
     const farmsToggle = document.getElementById('farms-toggle'); // farm boundaries just get in the way of the design
-    if (farmsToggle.checked) { farmsToggle.checked = false; farmsToggle.dispatchEvent(new Event('change')); }
+    if (farmsToggle.checked) { farmsToggle.checked = false; farmsToggle.dispatchEvent(new Event('change')); designState.farmsHidden = true; }
     cellHighlightLayer.changed();
     agentSetRadio('cell-layer-none'); // the cell colourings (forest cover, reforestation target) are switched off for the design
     enterCellDesign();
@@ -5104,6 +5112,7 @@ function agentReopenTool(id) {
     if (id === 'optimum') {
         openYieldChart(); // opens on the Yield tab
     } else {
+        if (id === 'yield') { clearGridCell(true); restoreFarmsAfterDesign(); }
         agentState.reopenYield = id === 'yield';
         agentUi.thread.innerHTML = `<div class="ag-msg">${id === 'yield' ? 'Click a farm to look at its satellite record again.' : 'Click a grid cell, then start its spatial design again.'}</div>`;
         agentUi.replies.innerHTML = '';
