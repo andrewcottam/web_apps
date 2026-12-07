@@ -49,6 +49,15 @@ const firebaseConfig = {
 const firebase_app = initializeApp(firebaseConfig);
 const auth = getAuth(firebase_app);
 const provider = new GoogleAuthProvider();
+// Only restor.eco accounts may sign in. 'hd' only steers Google's account chooser; the real check is isAllowedUser below
+// (and it must also be enforced where the data is served, in fgb_proxy).
+const ALLOWED_EMAIL_DOMAIN = 'restor.eco';
+provider.setCustomParameters({ hd: ALLOWED_EMAIL_DOMAIN, prompt: 'select_account' });
+const isAllowedUser = (u) => !!(u && u.email && u.emailVerified !== false && u.email.toLowerCase().endsWith('@' + ALLOWED_EMAIL_DOMAIN));
+function rejectUser() {
+    signOut(auth).catch(() => {});
+    showDataNotice(`Sign-in is limited to <b>@${ALLOWED_EMAIL_DOMAIN}</b> accounts. Please sign in with your ${ALLOWED_EMAIL_DOMAIN} address.`);
+}
 
 // Fixed zarr stores this app samples — two independently-generated per-site
 // datacubes: a derived NDVI timeseries, and a true-color RGB composite (see
@@ -1356,6 +1365,7 @@ function updateLoginButton() {
 
 // Restore an existing session on page load.
 onAuthStateChanged(auth, (user) => {
+    if (user && !isAllowedUser(user)) { rejectUser(); return; } // signing out fires this callback again with no user
     authResolved = true;
     current_user = user;
     updateLoginButton();
@@ -1419,6 +1429,7 @@ async function loginClicked() {
     }
     try {
         const result = await signInWithPopup(auth, provider);
+        if (!isAllowedUser(result.user)) { rejectUser(); return; }
         current_user = result.user;
         preloadCubes();
     } catch (e) {
