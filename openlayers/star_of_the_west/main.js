@@ -55,6 +55,7 @@ const ALLOWED_EMAIL_DOMAIN = 'restor.eco';
 provider.setCustomParameters({ hd: ALLOWED_EMAIL_DOMAIN, prompt: 'select_account' });
 const isAllowedUser = (u) => !!(u && u.email && u.emailVerified !== false && u.email.toLowerCase().endsWith('@' + ALLOWED_EMAIL_DOMAIN));
 function rejectUser(user) {
+    console.info('[auth] rejecting', user && user.email);
     const who = user && user.email ? user.email : 'that account';
     console.warn('Sign-in rejected:', user && user.email, 'verified:', user && user.emailVerified);
     signOut(auth).catch(() => {});
@@ -1386,6 +1387,7 @@ function updateLoginButton() {
 
 // Restore an existing session on page load.
 onAuthStateChanged(auth, (user) => {
+    console.info('[auth] state:', user ? `${user.email} verified=${user.emailVerified}` : 'signed out', performance.now().toFixed(0) + 'ms');
     if (user && !isAllowedUser(user)) { rejectUser(user); return; } // signing out fires this callback again with no user
     authResolved = true;
     current_user = user;
@@ -1442,6 +1444,7 @@ async function preloadCubes() {
 }
 
 async function loginClicked() {
+    console.info('[auth] loginClicked, current_user =', current_user && current_user.email);
     if (current_user) {
         await signOut(auth);
         current_user = null;
