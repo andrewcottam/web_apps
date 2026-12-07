@@ -3201,7 +3201,7 @@ const NLCD_PALETTE = [ // official NLCD colours as served by the MRLC WMS
 ];
 // Pixel classes in the design raster.
 const DC = { OUTSIDE: 0, FOREST: 1, WATER: 2, DEVELOPED: 3, WETLAND: 4, PLANTABLE: 5 };
-const DESIGN_PIXEL_HA = 0.09; // 30 m x 30 m
+let DESIGN_PIXEL_HA = 0.09; // nominal 30 m x 30 m; reset per cell so the pixels add up to the cell's true area
 const designState = { data: null, layer: null, show: { forest: true, excluded: true, plantable: false, planted: true, yield: false }, wetlandsExcluded: true, token: 0,
     step: 'baseline', yield: null, plant: null, wind: null, shelter: null, showBy: {}, edit: null };
 // Layer toggles each design step starts with (each step then remembers its own).
@@ -3226,12 +3226,14 @@ async function loadCellLandCover(ring) {
     ctx.drawImage(img, 0, 0);
     const px = ctx.getImageData(0, 0, W, H).data;
     const classes = new Uint8Array(W * H);
+    let insidePx = 0;
     const kindToClass = { forest: DC.FOREST, water: DC.WATER, developed: DC.DEVELOPED, wetland: DC.WETLAND, open: DC.PLANTABLE };
     for (let j = 0; j < H; j++) {
         const lat = maxLat - ((j + 0.5) / H) * (maxLat - minLat);
         for (let i = 0; i < W; i++) {
             const lon = minLon + ((i + 0.5) / W) * (maxLon - minLon);
             if (!pointInRing(lon, lat, ring)) continue; // outside the cell polygon
+            insidePx++;
             const k = (j * W + i) * 4;
             if (px[k + 3] === 0) continue; // no data
             let best = null, bd = 1e9;
@@ -3242,6 +3244,8 @@ async function loadCellLandCover(ring) {
             if (bd <= 24) classes[j * W + i] = kindToClass[best];
         }
     }
+    // The pixel grid is rounded up to whole pixels, so each pixel is slightly smaller than 30 m: size them from the cell's true area.
+    if (insidePx > 0) DESIGN_PIXEL_HA = ringAreaHa(ring, proj4('EPSG:4326', GRID_PROJ_DEF)) / insidePx;
     return { classes, W, H, bbox: [minLon, minLat, maxLon, maxLat], landCover: { source: lcSource.name, year: lcSource.year } };
 }
 
