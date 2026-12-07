@@ -164,8 +164,10 @@
     #data-notice button { flex: none; border: 0; background: none; font-size: 18px; line-height: 1; color: #8a7420; cursor: pointer; padding: 0 2px; }
     #lb-nlcd.fallback .lb-row { display: none; }
     #lb-nlcd.fallback::after { content: "Class filter unavailable while showing the Esri fallback"; font-size: 11px; color: #888; }
-    #setup-box { position: fixed; right: 20px; bottom: 56px; z-index: 950; display: flex; align-items: center; gap: 14px; max-width: min(440px, calc(100vw - 40px)); padding: 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
+    #setup-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; display: flex; align-items: center; gap: 14px; width: min(400px, calc(100vw - 40px)); box-sizing: border-box; padding: 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
     #setup-box[hidden] { display: none; }
+    body.setting-up #agent { display: none; } /* the agent appears once everything has loaded */
+    #setup-box.repeat .setup-once { display: none; }
     #setup-box .setup-title { font-size: 13px; font-weight: 650; margin-bottom: 2px; }
     #setup-box .setup-line { font-size: 12px; color: #777; line-height: 1.4; }
     #setup-box .setup-spinner { flex: none; width: 24px; height: 24px; border: 3px solid #e3e3e3; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
@@ -241,13 +243,13 @@
     #agent-body { display: flex; flex-direction: column; }
     #agent-body #agent-thread { flex: 1 1 auto; }
     #setup-scene { position: relative; flex: none; width: 110px; height: 26px; overflow: hidden; }
-    .ag-tractor { position: absolute; bottom: 5px; left: 0; animation: ag-drive 5s linear infinite; }
+    .ag-tractor { position: absolute; bottom: 5px; left: 0; will-change: transform; animation: ag-drive 5s linear infinite; }
     .ag-tractor svg { display: block; animation: ag-bump 0.4s ease-in-out infinite; }
-    .ag-road { position: absolute; left: 0; bottom: 2px; height: 1px; background: #e2e2e2; animation: ag-lay 5s linear infinite; }
+    .ag-road { position: absolute; left: 0; bottom: 2px; width: 100%; height: 1px; background: #e2e2e2; transform-origin: left center; will-change: transform; animation: ag-lay 5s linear infinite; }
     .ag-wheel { animation: ag-roll 1.2s linear infinite; }
-    @keyframes ag-drive { from { left: 0; } to { left: calc(100% - 26px); } }
-    @keyframes ag-lay { from { width: 26px; } to { width: 100%; } }
-    @keyframes ag-bump { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+    @keyframes ag-drive { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(84px, 0, 0); } } /* transforms only, so it runs smoothly on the GPU */
+    @keyframes ag-lay { from { transform: scaleX(0.24); } to { transform: scaleX(1); } }
+    @keyframes ag-bump { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -0.6px, 0); } }
     @keyframes ag-roll { to { transform: rotate(360deg); } }
     .ag-work { font-size: 12px; color: #888; display: flex; align-items: center; gap: 6px; margin: 12px 0 10px; }
     .ag-work i { width: 12px; height: 12px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
@@ -1076,9 +1078,9 @@
   <div id="setup-box" hidden>
     <div id="setup-scene" aria-hidden="true"></div>
     <div>
-      <div class="setup-title">Setting up for the first time</div>
+      <div class="setup-title" id="setup-title">Setting up for the first time</div>
       <div id="setup-progress" class="setup-line">Downloading the satellite data…</div>
-      <div class="setup-line">This only happens once. It will be much faster next time.</div>
+      <div class="setup-line setup-once">This only happens once. It will be much faster next time.</div>
     </div>
   </div>
 

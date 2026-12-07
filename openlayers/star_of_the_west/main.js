@@ -1366,12 +1366,23 @@ onAuthStateChanged(auth, (user) => {
 // Once signed in (including a restored session at page load), start fetching both data
 // cubes straight away instead of waiting for the first click / "Visible" switch.
 // First-time set-up feedback: the first sign-in on a machine downloads the NDVI cube (cached in IndexedDB afterwards).
-function showSetupBox() { const b = document.getElementById('setup-box'); document.getElementById('setup-scene').innerHTML = AGENT_TRACTOR; b.hidden = false; setupProgress(0); }
-function hideSetupBox() { document.getElementById('setup-box').hidden = true; }
+let setupFirst = true;
+function showSetupBox(first = true) {
+    setupFirst = first;
+    const b = document.getElementById('setup-box');
+    document.getElementById('setup-scene').innerHTML = AGENT_TRACTOR;
+    b.classList.toggle('repeat', !first);
+    document.getElementById('setup-title').textContent = first ? 'Setting up for the first time' : 'Getting your data ready';
+    b.hidden = false;
+    document.body.classList.add('setting-up');
+    setupProgress(0);
+}
+function hideSetupBox() { document.getElementById('setup-box').hidden = true; document.body.classList.remove('setting-up'); }
 function setupProgress(pct) {
     const b = document.getElementById('setup-box');
     if (b.hidden) return;
-    document.getElementById('setup-progress').textContent = pct ? `Downloading the satellite data\u2026 ${pct}%` : 'Downloading the satellite data\u2026';
+    const verb = setupFirst ? 'Downloading' : 'Loading';
+    document.getElementById('setup-progress').textContent = pct ? `${verb} the satellite data\u2026 ${pct}%` : `${verb} the satellite data\u2026`;
 }
 if (IS_LOCAL_DEV) window.__setupBox = { show: showSetupBox, progress: setupProgress, hide: hideSetupBox };
 async function cubeIsCached() {
@@ -1385,7 +1396,7 @@ async function preloadCubes() {
     if (preloading) return;
     preloading = true;
     const first = !(await cubeIsCached());
-    if (first) showSetupBox();
+    showSetupBox(first); // the agent stays hidden until the data is in
     // As soon as the NDVI cube is in, read every farm field and compute all their yield
     // proxies (yield layer on or not), so the layer, the panel and the chart are ready.
     try {
