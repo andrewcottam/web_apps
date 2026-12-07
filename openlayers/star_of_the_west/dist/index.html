@@ -93,7 +93,7 @@
     }
     #yield-chart-dialog[hidden] { display: none; }
     #yield-chart-dialog .info-card { position: relative; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.28); width: 340px; box-sizing: border-box; padding: 0; color: #333; font-size: 13px; }
-    #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; display: flex; align-items: center; min-height: 28px; box-sizing: content-box; }
+    #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; display: flex; align-items: center; height: 36.5px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
     #yield-chart-dialog.agent-tool #yield-chart-header { padding-right: 16px; }
     #yield-chart-header #yield-chart-opt .k { font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: rgba(255,255,255,.7); }
     #yield-chart-header #yield-chart-opt .u { color: rgba(255,255,255,.8); }
@@ -118,7 +118,7 @@
     #yield-chart-dialog.loading #yield-chart-howto { display: none; }
     #yield-chart-stats { display: flex; gap: 22px; padding: 0 0 9px; margin-bottom: 12px; border-bottom: 1px solid #eee; }
     #yield-chart-stats .k { display: block; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
-    #yield-chart-stats b { display: block; margin-top: 5px; font-size: 15px; font-weight: 600; color: #222; }
+    #yield-chart-stats b { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; font-weight: 700; color: #333; }
     #yield-chart-note:empty { background: none; } /* keeps its height when empty so the box never changes size between tabs */
     #yield-chart-note { padding-top: 8px; border-top: 1px solid #e8e8e8; font-size: 10.5px; line-height: 1.35; color: #666; }
     #yield-chart-note { margin: 0; box-sizing: border-box; height: 21px; padding: 3px 8px; border: none; border-radius: 5px; background: #fff3cd; color: #7a5800; font-size: 10.5px; line-height: 1.3; font-weight: 500; }
@@ -275,7 +275,7 @@
     /* A tool the agent is running: a grey band with the tool icon at the top, and a common footer to leave it. */
     .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: #eceff1; color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
     .tool-band svg { flex: none; color: #777; }
-    .tool-foot { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid #eee; background: white; }
+    .tool-foot { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid #e4e4e4; background: white; }
     .tool-foot { justify-content: flex-start; gap: 8px; font-size: 12px; color: #666; line-height: 1.4; }
     .tool-foot .tf-help { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid #b5b5b5; color: #777; font-size: 10px; font-weight: 700; font-style: italic; cursor: help; }
     .tool-foot .tf-help:hover, .tool-foot .tf-help:focus { background: #f0f0f0; outline: none; }
@@ -294,10 +294,11 @@
     #ndvi-panel.agent-tool #ndvi-panel-header { margin-top: 0; border-radius: 0; }
     #ndvi-panel > .tool-foot { margin: 10px -18px -10px; padding-right: 48px; border-radius: 0 0 10px 10px; }
     #ndvi-panel.agent-tool #ndvi-panel-footer { bottom: 7px; }
+    #ndvi-panel.agent-tool.cell-mode #ndvi-panel-footer { bottom: 10.5px; }
     #ndvi-panel.agent-tool #ndvi-panel-close { display: none; }
     #yield-chart-dialog .tool-band { border-radius: 12px 12px 0 0; }
     #yield-chart-dialog.agent-tool #yield-chart-header { border-radius: 0; }
-    #yield-chart-dialog .tool-foot { border-radius: 0 0 12px 12px; }
+    #yield-chart-dialog .tool-foot { border-radius: 0 0 12px 12px; box-sizing: border-box; min-height: 42px; }
     #yield-chart-dialog.agent-tool #yield-chart-close { display: none; }
     #agent-replies { margin-top: 4px; }
     #agent-replies button { border: 1px solid #cfcfcf; background: white; border-radius: 999px; padding: 4px 12px; margin: 0 6px 6px 0; font: inherit; color: #333; cursor: pointer; }
@@ -444,9 +445,9 @@
     #cell-design .cd-ramp-note { text-align: left; width: auto; white-space: nowrap; }
     #cell-design .cd-val .cd-grad { display: block; margin-left: auto; }
     #cell-design .cd-grad { display: inline-block; width: 46px; height: 8px; border-radius: 4px; }
-    #cell-design .cd-msg { position: absolute; left: 0; right: 34px; bottom: -10px; height: 42px; box-sizing: border-box; border-top: 1px solid #e4e4e4; display: flex; align-items: center; }
-    #cell-design .cd-msg .cd-windnote { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: #666; font-size: 11px; }
-    #cell-design .cd-msg .cd-help { margin: 0 2px 0 0; }
+    #cell-design .cd-msg { position: absolute; left: -18px; right: -18px; padding-left: 18px; padding-right: 48px; bottom: -10px; height: 42px; box-sizing: border-box; border-top: 1px solid #e4e4e4; display: flex; align-items: center; }
+    #cell-design .cd-msg .cd-windnote { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: #666; font-size: 12px; line-height: 1.4; }
+    #cell-design .cd-msg .cd-help { margin: 0; flex: none; width: 16px; height: 16px; border-color: #b5b5b5; color: #777; font-size: 10px; font-weight: 700; font-style: italic; }
     #cell-design .cd-help { position: relative; }
     #cell-design .cd-help .cd-tip { display: none; position: absolute; left: -8px; bottom: calc(100% + 10px); width: 380px; box-sizing: border-box; padding: 10px 13px; background: white; color: #444; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.06); font-size: 12px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; text-transform: none; letter-spacing: normal; cursor: default; z-index: 60; }
     #cell-design .cd-help:hover .cd-tip, #cell-design .cd-help:focus .cd-tip { display: block; }
@@ -891,7 +892,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-BTr4Jmbg.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-5DQDy3wQ.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -1168,7 +1169,7 @@
       </div>
       <div class="ndvi-settings-group dim-group dim-farm-only">
         <div class="ndvi-settings-label"><span class="dim-farm-label">Outside farm transparency</span><span class="dim-cell-label">Dim outside grid cell</span></div>
-        <label class="ndvi-settings-row" title="Make the transparency outside the farm greater so that the farm is highlighted more">
+        <label class="ndvi-settings-row" title="Make the transparency of the imagery outside the farm greater so that the farm is highlighted more">
           <input type="range" id="ndvi-settings-dim" min="0" max="100" value="10">
           <span><span id="ndvi-settings-dim-value">10</span>%</span>
         </label>
