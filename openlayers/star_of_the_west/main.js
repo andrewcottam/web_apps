@@ -54,9 +54,11 @@ const provider = new GoogleAuthProvider();
 const ALLOWED_EMAIL_DOMAIN = 'restor.eco';
 provider.setCustomParameters({ hd: ALLOWED_EMAIL_DOMAIN, prompt: 'select_account' });
 const isAllowedUser = (u) => !!(u && u.email && u.emailVerified !== false && u.email.toLowerCase().endsWith('@' + ALLOWED_EMAIL_DOMAIN));
-function rejectUser() {
+function rejectUser(user) {
+    const who = user && user.email ? user.email : 'that account';
+    console.warn('Sign-in rejected:', user && user.email, 'verified:', user && user.emailVerified);
     signOut(auth).catch(() => {});
-    showDataNotice(`Sign-in is limited to <b>@${ALLOWED_EMAIL_DOMAIN}</b> accounts. Please sign in with your ${ALLOWED_EMAIL_DOMAIN} address.`);
+    showDataNotice(`Sign-in is limited to <b>@${ALLOWED_EMAIL_DOMAIN}</b> accounts, and <b>${escapeHtml(who)}</b> is not one. Please sign in with your ${ALLOWED_EMAIL_DOMAIN} address.`);
 }
 
 // Fixed zarr stores this app samples — two independently-generated per-site
@@ -1349,7 +1351,26 @@ let authResolved = false;
 // the gate.
 const IS_LOCAL_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 
+let wasSignedIn = false;
+// Signing out hides the agent and everything it has put on the map, and resets the conversation for the next sign-in.
+function onSignedOut() {
+    try {
+        document.getElementById('yield-chart-close').click();
+        clearSelection();
+        clearGridCell(true);
+        for (const id of ['nlcd-toggle', 'cube-extent-toggle', 'yield-toggle']) { const el = document.getElementById(id); if (el.checked) { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); } }
+        agentSetRadio('cell-layer-none');
+        agentSetGrid(0);
+        document.getElementById('grid-selector').classList.remove('open');
+        agentState.i = 0; agentState.hist = []; agentState.sites = null; agentState.yieldMetric = null; agentState.note = ''; agentState.busy = false;
+        agentState.panelTool = null; agentState.dialogTool = null; agentState.reopenYield = false;
+        agentShow(0);
+    } catch (e) { console.error('Sign-out cleanup failed:', e); }
+}
 function updateLoginButton() {
+    document.body.classList.toggle('signed-out', !current_user);
+    if (!current_user && wasSignedIn) onSignedOut();
+    wasSignedIn = !!current_user;
     onAuthChangedRefreshFarms();
     document.getElementById('login-gate').hidden = !!current_user || IS_LOCAL_DEV;
     document.getElementById('gate-login-button').disabled = !authResolved;
@@ -1365,7 +1386,7 @@ function updateLoginButton() {
 
 // Restore an existing session on page load.
 onAuthStateChanged(auth, (user) => {
-    if (user && !isAllowedUser(user)) { rejectUser(); return; } // signing out fires this callback again with no user
+    if (user && !isAllowedUser(user)) { rejectUser(user); return; } // signing out fires this callback again with no user
     authResolved = true;
     current_user = user;
     updateLoginButton();
@@ -1429,7 +1450,7 @@ async function loginClicked() {
     }
     try {
         const result = await signInWithPopup(auth, provider);
-        if (!isAllowedUser(result.user)) { rejectUser(); return; }
+        if (!isAllowedUser(result.user)) { rejectUser(result.user); return; }
         current_user = result.user;
         preloadCubes();
     } catch (e) {

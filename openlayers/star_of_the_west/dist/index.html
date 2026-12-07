@@ -158,13 +158,14 @@
       float: right; border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: #666;
     }
 
-    #data-notice { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 960; display: flex; align-items: flex-start; gap: 12px; max-width: min(560px, calc(100vw - 40px)); padding: 12px 14px 12px 16px; background: #fff8e6; border: 1px solid #f0d890; border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; line-height: 1.45; color: #5a4a10; }
+    #data-notice { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 1100; display: flex; align-items: flex-start; gap: 12px; max-width: min(560px, calc(100vw - 40px)); padding: 12px 14px 12px 16px; background: #fff8e6; border: 1px solid #f0d890; border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; line-height: 1.45; color: #5a4a10; }
     #data-notice[hidden] { display: none; }
     #data-notice button { flex: none; border: 0; background: none; font-size: 18px; line-height: 1; color: #8a7420; cursor: pointer; padding: 0 2px; }
     #lb-nlcd.fallback .lb-row { display: none; }
     #lb-nlcd.fallback::after { content: "Class filter unavailable while showing the Esri fallback"; font-size: 11px; color: #888; }
     #setup-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; display: flex; align-items: center; gap: 14px; width: min(400px, calc(100vw - 40px)); box-sizing: border-box; padding: 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
     #setup-box[hidden] { display: none; }
+    body.signed-out #agent { display: none; } /* no agent (or layers box) until someone is signed in */
     body.setting-up #agent { display: none; } /* the agent appears once everything has loaded */
     #setup-box.repeat .setup-once { display: none; }
     #setup-box .setup-title { font-size: 13px; font-weight: 650; margin-bottom: 2px; }
@@ -889,7 +890,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-By3ME6n9.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-CPd1IrXC.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
