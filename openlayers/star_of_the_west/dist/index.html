@@ -387,6 +387,7 @@
     #ndvi-panel.cell-mode #ndvi-settings-panel:not([hidden]) { display: block; width: 220px; }
     #ndvi-panel.cell-mode #ndvi-settings-panel .ndvi-settings-group:not(.dim-group),
     #ndvi-panel.cell-mode #ndvi-settings-advanced { display: none; }
+    #ndvi-panel:not(.cell-mode) .dim-cell-only, #ndvi-panel.cell-mode .dim-farm-only { display: none; } /* the dim slider is for farms only */
     #ndvi-panel:not(.cell-mode) .dim-cell-label, #ndvi-panel.cell-mode .dim-farm-label { display: none; }
     #cell-panel-body { display: none; padding: 2px 0 8px; }
     #ndvi-panel.cell-mode #cell-panel-body { display: block; }
@@ -890,7 +891,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-DWEofC4e.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-BTr4Jmbg.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -1158,18 +1159,25 @@
         </label>
       </div>
       <div class="ndvi-settings-group">
-        <div class="ndvi-settings-label">Cloud threshold</div>
+        <div class="ndvi-settings-label">Max cloud threshold</div>
         <label class="ndvi-settings-row" title="Scenes with more than this share of cloud-masked pixels are left out of the chart and the yield proxy">
           <input type="range" id="ndvi-settings-cloud" class="ndvi-settings-slim" min="0" max="100" value="50">
-          <span>max <span id="ndvi-settings-cloud-value">50</span>%</span>
+          <span><span id="ndvi-settings-cloud-value">50</span>%</span>
         </label>
         <div id="ndvi-settings-cloud-count" style="color:#888;font-size:10px;margin-top:2px"></div>
       </div>
-      <div class="ndvi-settings-group dim-group">
-        <div class="ndvi-settings-label"><span class="dim-farm-label">Dim outside farm</span><span class="dim-cell-label">Dim outside grid cell</span></div>
-        <label class="ndvi-settings-row">
+      <div class="ndvi-settings-group dim-group dim-farm-only">
+        <div class="ndvi-settings-label"><span class="dim-farm-label">Outside farm transparency</span><span class="dim-cell-label">Dim outside grid cell</span></div>
+        <label class="ndvi-settings-row" title="Make the transparency outside the farm greater so that the farm is highlighted more">
           <input type="range" id="ndvi-settings-dim" min="0" max="100" value="10">
           <span><span id="ndvi-settings-dim-value">10</span>%</span>
+        </label>
+      </div>
+      <div class="ndvi-settings-group dim-group dim-cell-only">
+        <div class="ndvi-settings-label">Layer transparency</div>
+        <label class="ndvi-settings-row" title="Make the design layers (forest, plantable, unsuitable and so on) more transparent">
+          <input type="range" id="ndvi-settings-layers" class="ndvi-settings-slim" min="0" max="100" value="10">
+          <span><span id="ndvi-settings-layers-value">10</span>%</span>
         </label>
       </div>
       <div class="ndvi-settings-group dim-group">

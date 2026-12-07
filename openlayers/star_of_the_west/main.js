@@ -3325,10 +3325,12 @@ function syncShelterVectors() {
     if (shelterVecLayer && shelterVecKey === key) return;
     if (shelterVecLayer) map.removeLayer(shelterVecLayer);
     shelterVecKey = key;
-    shelterVecLayer = new VectorLayer({ source: new VectorSource({ features: shelterFeatures(d, sh) }), style: shelterStyle, zIndex: OVERLAY_Z_INDEX + 2.6 });
+    shelterVecLayer = new VectorLayer({ source: new VectorSource({ features: shelterFeatures(d, sh) }), style: shelterStyle, zIndex: OVERLAY_Z_INDEX + 2.6, opacity: designLayerOpacity });
     map.addLayer(shelterVecLayer);
 }
 
+// Layer transparency in the settings box: fades every layer of the spatial design (forest, plantable, unsuitable, planted, yield, shelter belts).
+let designLayerOpacity = 0.9; // the slider's default (10% transparent); at 0% the layers are fully solid
 function renderDesignLayer() {
     const d = designState.data;
     // Keep the old layer on the map until the new image has loaded, so redraws never blink.
@@ -3353,7 +3355,7 @@ function renderDesignLayer() {
             else if (designState.edit.trees[i] && show.planted) col = DESIGN_COLOURS.planted;
             else if ((c === DC.WATER || c === DC.DEVELOPED || c === DC.WETLAND) && show.excluded) col = DESIGN_COLOURS.unsuitable;
             else if (c === DC.PLANTABLE && !designState.edit.trees[i] && show.plantable) col = DESIGN_COLOURS.plantable;
-            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 190; }
+            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 255; }
             continue;
         }
         if (reforest || shelterStep) {
@@ -3364,18 +3366,18 @@ function renderDesignLayer() {
                 const v = designState.yield.smooth[i];
                 if (Number.isFinite(v)) col = yieldRampColour((v - yLo) / (yHi - yLo || 1));
             } else if (c === DC.PLANTABLE && show.plantable) col = DESIGN_COLOURS.plantable;
-            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 170; }
+            if (col) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 255; }
             continue;
         }
         if (c === DC.FOREST && show.forest) col = DESIGN_COLOURS.forest;
         else if ((c === DC.WATER || c === DC.DEVELOPED || (c === DC.WETLAND && wetlandsExcluded)) && show.excluded) col = DESIGN_COLOURS.unsuitable;
         else if ((c === DC.PLANTABLE || (c === DC.WETLAND && !wetlandsExcluded)) && show.plantable) col = DESIGN_COLOURS.plantable;
         if (!col) continue;
-        img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 150;
+        img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
     const source = new ImageStatic({ url: cv.toDataURL('image/png'), imageExtent: d.bbox, projection: 'EPSG:4326', interpolate: false });
-    designState.layer = new ImageLayer({ source, zIndex: OVERLAY_Z_INDEX + 2.4 });
+    designState.layer = new ImageLayer({ source, zIndex: OVERLAY_Z_INDEX + 2.4, opacity: designLayerOpacity });
     map.addLayer(designState.layer);
     syncShelterVectors();
     if (oldLayer) {
@@ -3959,7 +3961,8 @@ const designScrimLayer = new VectorLayer({
 map.addLayer(designScrimLayer);
 function setDesignScrim(ring) {
     designScrimSource.clear();
-    if (ring) designScrimSource.addFeature(new Feature(new Polygon([[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ring])));
+    // No darkening outside the cell any more: the base map has the same transparency everywhere.
+    if (false && ring) designScrimSource.addFeature(new Feature(new Polygon([[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ring])));
 }
 
 async function enterCellDesign() {
@@ -4075,6 +4078,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ndviRasterSource) ndviRasterSource.changed();
         designScrimLayer.changed();
     });
+    document.getElementById('ndvi-settings-layers').addEventListener('input', (event) => {
+        const pct = Number(event.target.value);
+        document.getElementById('ndvi-settings-layers-value').textContent = pct;
+        designLayerOpacity = 1 - pct / 100;
+        if (designState.layer) designState.layer.setOpacity(designLayerOpacity);
+        if (shelterVecLayer) shelterVecLayer.setOpacity(designLayerOpacity);
+    });
     document.getElementById('ndvi-settings-base').addEventListener('input', (event) => {
         const pct = Number(event.target.value);
         document.getElementById('ndvi-settings-base-value').textContent = pct;
@@ -4082,7 +4092,7 @@ document.addEventListener('DOMContentLoaded', () => {
         applyBasemapOpacity();
     });
     // Clicking a slider's value resets it to its default (the markup's value attribute).
-    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-base', 'ndvi-settings-base-value']]) {
+    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-base', 'ndvi-settings-base-value'], ['ndvi-settings-layers', 'ndvi-settings-layers-value']]) {
         const slider = document.getElementById(sliderId), valueEl = document.getElementById(valueId);
         valueEl.classList.add('reset-value');
         valueEl.title = 'Click to reset to the default';
