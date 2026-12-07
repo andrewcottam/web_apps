@@ -1894,7 +1894,7 @@ function showNdviLegend() {
 }
 
 function hideNdviLegend() {
-    document.getElementById('ndvi-legend-date').textContent = '';
+    { const d = document.getElementById('ndvi-legend-date'); if (d) d.textContent = ''; }
     document.getElementById('ndvi-layer-loading').classList.remove('visible');
     currentRaster = null;
     drawLayer.changed();
@@ -2690,13 +2690,19 @@ function drawChart() {
         </div>
     `;
 
+    const prevDate = (document.getElementById('ndvi-legend-date') || {}).textContent || '';
     document.getElementById('ndvi-panel-body').innerHTML = `
-        <div class="ndvi-chart-hint">Click a marker to load that date's imagery</div>
+        <div class="ndvi-chart-hint"><span>Click a marker to load that date's imagery</span><span id="ndvi-legend-date">${escapeHtml(prevDate)}</span></div>
         <div class="ndvi-chart-row">
             <div class="ndvi-chart-svg-wrap">${svg}</div>
             ${legend}
         </div>
     `;
+    // Right-align the date with the right edge of the plot's gridlines.
+    { const sv = document.getElementById('ndvi-chart'); const h = document.querySelector('#ndvi-panel-body .ndvi-chart-hint');
+      if (sv && h) { h.style.paddingRight = '0px'; const r = sv.getBoundingClientRect();
+        const plotRight = r.left + (CHART_WIDTH - CHART_MARGIN.right) * (r.width / CHART_WIDTH);
+        h.style.paddingRight = Math.max(0, h.getBoundingClientRect().right - plotRight) + 'px'; } }
 }
 
 // Shows/hides one calendar year's line+markers (and the selection ring, if it's

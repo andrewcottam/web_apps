@@ -742,6 +742,11 @@
       font-size: 11px;
       color: #999;
       margin-bottom: 2px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      height: 16px;
+      line-height: 16px;
     }
 
     .ndvi-chart-row {
@@ -880,10 +885,10 @@
     }
 
     #ndvi-legend-date {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
-      color: white;
-      margin-right: 6px;
+      color: #333;
+      margin-right: 0;
     }
 
     #ndvi-settings-panel .ndvi-settings-row:has(input:disabled) {
@@ -892,7 +897,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-5DQDy3wQ.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-CjwKjIxH.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -1107,7 +1112,6 @@
           <span class="ndvi-spinner"></span>
           <span id="ndvi-layer-loading-text"></span>
         </div>
-        <div id="ndvi-legend-date"></div>
         <button id="ndvi-panel-close" title="Close" aria-label="Close">&times;</button>
       </div>
     </div>
