@@ -1,6 +1,7 @@
 import { Map, View } from 'ol';
 import { useGeographic, transformExtent } from 'ol/proj';
 import { getCenter } from 'ol/extent';
+import Control from 'ol/control/Control';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -376,6 +377,14 @@ document.getElementById('nlcd-opacity').addEventListener('input', (event) => {
     document.getElementById('nlcd-opacity-value').textContent = event.target.value;
 });
 document.getElementById('nlcd-toggle').addEventListener('change', syncLandCoverLayers);
+document.getElementById('cube-opacity').addEventListener('input', (event) => {
+    cubeExtentLayer.setOpacity(event.target.value / 100);
+    document.getElementById('cube-opacity-value').textContent = event.target.value;
+});
+document.getElementById('grid-opacity').addEventListener('input', (event) => {
+    for (const l of [gridLayer, forestCellLayer, reforestLayer]) l.setOpacity(event.target.value / 100);
+    document.getElementById('grid-opacity-value').textContent = event.target.value;
+});
 
 
 // ---- Farm boundaries (FlatGeobuf, behind login) ------------------------------
@@ -399,6 +408,40 @@ function farmKey(feature) {
 let allFarmsPromise = null;
 // Reads every field inside the NDVI data cube's footprint, so the yield chart covers all
 // farms rather than just those in the views visited so far.
+// Zoom to extent: a map button, left of the zoom buttons, that fits the view to every farm.
+{
+    const el = document.createElement('div');
+    el.className = 'ol-control ol-zoom-farms';
+    el.innerHTML = '<button type="button" title="Zoom to all farms" aria-label="Zoom to all farms"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>';
+    el.querySelector('button').addEventListener('click', async () => {
+        if (!current_user) { showDataNotice('Sign in to see the farms.'); return; }
+        try {
+            await loadEveryFarm();
+            // A few farms sit far from the main group; fitting to them would zoom out far beyond where the farms are, so
+            // the fit ignores any farm more than 5 interquartile ranges from the median centre.
+            const feats = farmSource.getFeatures().filter((f) => f.getGeometry());
+            if (!feats.length) return;
+            const centres = feats.map((f) => getCenter(f.getGeometry().getExtent()));
+            const spread = (k) => {
+                const v = centres.map((c) => c[k]).sort((x, y) => x - y);
+                const at = (p) => v[Math.floor(p * (v.length - 1))];
+                const iqr = Math.max(at(0.75) - at(0.25), 0.05);
+                return [at(0.5) - 5 * iqr, at(0.5) + 5 * iqr];
+            };
+            const [x0, x1] = spread(0), [y0, y1] = spread(1);
+            const ext = [Infinity, Infinity, -Infinity, -Infinity];
+            feats.forEach((f, i) => {
+                const [cx, cy] = centres[i];
+                if (cx < x0 || cx > x1 || cy < y0 || cy > y1) return;
+                const e = f.getGeometry().getExtent();
+                ext[0] = Math.min(ext[0], e[0]); ext[1] = Math.min(ext[1], e[1]); ext[2] = Math.max(ext[2], e[2]); ext[3] = Math.max(ext[3], e[3]);
+            });
+            if (!isFinite(ext[0])) return;
+            map.getView().fit(ext, { padding: [60, 60, 60, 60], duration: 600 });
+        } catch (e) { console.error('Zoom to farms failed:', e); showDataNotice('Could not load the farms to zoom to them.'); }
+    });
+    map.addControl(new Control({ element: el }));
+}
 let totalFarmsInFile = null; // feature count from the FlatGeobuf header (whole file)
 function loadAllFarms() {
     if (!allFarmsPromise) {
@@ -444,6 +487,35 @@ function cubeBoundsLonLat(ndviData) {
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => proj4(ndviData.crs, 'EPSG:4326', p));
     return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 }
+// The NDVI data cube's footprint as a polygon (its four corners, reprojected), toggled from the layers box.
+const cubeExtentSource = new VectorSource();
+const cubeExtentLayer = new VectorLayer({
+    visible: false,
+    source: cubeExtentSource,
+    zIndex: OVERLAY_Z_INDEX + 2,
+    style: new Style({ stroke: new Stroke({ color: '#1565c0', width: 2, lineDash: [8, 6] }), fill: new Fill({ color: 'rgba(21, 101, 192, 0.04)' }) }),
+});
+map.addLayer(cubeExtentLayer);
+document.getElementById('cube-extent-toggle').addEventListener('change', async (event) => {
+    const on = event.target.checked;
+    cubeExtentLayer.setVisible(on);
+    if (!on || cubeExtentSource.getFeatures().length) return;
+    try {
+        const d = await loadNdviData();
+        const [x0, y0, x1, y1] = getRasterGeometry(d.x, d.y, d.crs).extent;
+        let ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        if (d.crs !== 'EPSG:4326') {
+            if (!ensureProjectionRegistered(d.crs)) throw new Error(`Unsupported CRS: ${d.crs}`);
+            ring = ring.map((q) => proj4(d.crs, 'EPSG:4326', q));
+        }
+        cubeExtentSource.addFeature(new Feature(new Polygon([[...ring, ring[0]]])));
+    } catch (e) {
+        console.error('Cube extent failed:', e);
+        event.target.checked = false;
+        cubeExtentLayer.setVisible(false);
+        showDataNotice('Could not load the NDVI data cube extent.');
+    }
+});
 farmSource.setLoader(async function (extent, _resolution, projection, success, failure) {
     if (!current_user) {
         farmSource.removeLoadedExtent(extent);
@@ -639,6 +711,7 @@ function syncYieldControls() {
         setYieldNote('');
     }
     farmLayer.changed();
+    syncYieldLayerBox();
 }
 // "About the yield proxy" dialog: the (i) button opens it; the x, a click on the
 // dimmed backdrop, or Escape closes it. The button sits inside the checkbox's label,
@@ -649,7 +722,6 @@ document.getElementById('yield-info-button').addEventListener('click', (event) =
     event.stopPropagation();
     yieldInfo.hidden = false;
 });
-document.getElementById('yield-chart-howto').addEventListener('click', (e) => { e.preventDefault(); yieldInfo.hidden = false; });
 document.getElementById('yield-info-close').addEventListener('click', () => { yieldInfo.hidden = true; });
 yieldInfo.addEventListener('click', (event) => { if (event.target === yieldInfo) yieldInfo.hidden = true; });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') yieldInfo.hidden = true; });
@@ -662,6 +734,19 @@ document.getElementById('yield-toggle').addEventListener('change', (event) => {
     else setYieldNote('');
 });
 
+// Layers box: the colouring of the farm polygons by yield proxy (peak NDVI), driving the hidden yield checkbox.
+function syncYieldLayerBox() {
+    const t = document.getElementById('yield-toggle'), box = document.getElementById('lb-yield');
+    box.checked = t.checked && !t.disabled;
+    box.disabled = t.disabled;
+    document.getElementById('lb-yield-legend').hidden = !box.checked;
+}
+document.getElementById('lb-yield').addEventListener('change', (event) => {
+    const t = document.getElementById('yield-toggle');
+    t.checked = event.target.checked;
+    t.dispatchEvent(new Event('change', { bubbles: true }));
+});
+document.getElementById('yield-toggle').addEventListener('change', syncYieldLayerBox);
 document.getElementById('farms-toggle').addEventListener('change', (event) => {
     farmLayer.setVisible(event.target.checked);
     // Hiding the farm boundaries also drops the selected field (its red highlight and
@@ -674,6 +759,7 @@ document.getElementById('farms-toggle').addEventListener('change', (event) => {
     }
 });
 
+syncYieldLayerBox();
 syncYieldControls(); // farm boundaries start on, so the yield checkbox starts enabled
 
 // ---- Distance grid ---------------------------------------------------------
@@ -1138,7 +1224,7 @@ function syncGridSection() {
     document.getElementById('lb-forest').checked = on && checked('forest-cells-toggle');
     document.getElementById('lb-reforest').checked = on && checked('reforest-toggle');
     document.getElementById('lb-forest').disabled = document.getElementById('lb-reforest').disabled = !on;
-    document.getElementById('lb-grid-sub').style.opacity = on ? '' : '0.5';
+    document.getElementById('lb-grid-sub').hidden = !on; // the tray opens when grid cells are on
     document.getElementById('lb-reforest-legend').hidden = !(on && checked('reforest-toggle'));
 }
 document.getElementById('lb-grid').addEventListener('change', (event) => {
@@ -1195,6 +1281,10 @@ function applyBasemapOpacity() {
     map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOpacity); });
 }
 apply(map, styleJson).then(applyBasemapOpacity).catch(() => {});
+// The style's own layers can reset their opacity as the zoom changes (so a zoom to another cell showed the base map in
+// full again): put the slider's setting back whenever the resolution or the view settles.
+map.getView().on('change:resolution', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
+map.on('moveend', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
 
 // Keep the URL's lat/lon/zoom in sync with the current view, mirroring vector_tiles.
 let urlSyncTimeout = null;
@@ -1276,7 +1366,7 @@ onAuthStateChanged(auth, (user) => {
 // Once signed in (including a restored session at page load), start fetching both data
 // cubes straight away instead of waiting for the first click / "Visible" switch.
 // First-time set-up feedback: the first sign-in on a machine downloads the NDVI cube (cached in IndexedDB afterwards).
-function showSetupBox() { const b = document.getElementById('setup-box'); b.hidden = false; setupProgress(0); }
+function showSetupBox() { const b = document.getElementById('setup-box'); document.getElementById('setup-scene').innerHTML = AGENT_TRACTOR; b.hidden = false; setupProgress(0); }
 function hideSetupBox() { document.getElementById('setup-box').hidden = true; }
 function setupProgress(pct) {
     const b = document.getElementById('setup-box');
@@ -1910,7 +2000,7 @@ let currentAnalysis = null;
 // Year colours: a sequence over the years in the chart, oldest to newest, picked in the
 // settings dialog. 'emphasis' greys every year except the latest.
 const YEAR_RAMPS = {
-    original: { label: 'Default', cycle: ['#6b9b5e', '#4a7fb5', '#c9852f', '#8a4ab5', '#c94f63', '#2fa89c'] },
+    original: { label: 'Original', cycle: ['#6b9b5e', '#4a7fb5', '#c9852f', '#8a4ab5', '#c94f63', '#2fa89c'] },
     rainbow: { label: 'Rainbow', stops: ['#5e4fa2', '#3288bd', '#66c2a5', '#abdda4', '#fdae61', '#f46d43', '#d53e4f'] },
     grayscale: { label: 'Grayscale', stops: ['#c6c6c4', '#8a8a87', '#4d4d4b', '#1c1c1b'] },
     blue: { label: 'Single hue (blue)', stops: ['#bcd6ee', '#6aa6dc', '#2a78d6', '#0c3d7a'] },
@@ -1976,7 +2066,7 @@ let chartConfig = {
     fixedYAxis: false, // when true, use yAxisMin/yAxisMax instead of the auto-computed domain
     yAxisMin: 0,
     yAxisMax: 1,
-    yearRamp: 'original', // see YEAR_RAMPS
+    yearRamp: 'emphasis', // see YEAR_RAMPS
     colorMode: 'year', // 'year' = flat per-year palette (default); 'ndvi' = colored by NDVI value
     valueMode: 'absolute', // 'absolute' = each point's own NDVI (default); 'cumulative' = running yearly total
     layerMode: 'ndvi', // 'ndvi' = NDVI colormap raster (default); 'rgb' = true-color composite, see loadRgbData
@@ -2944,11 +3034,12 @@ function renderCellSummary(cell, forest) {
     const totalHa = designState.data ? designAreas(designState.data, true).total : null;
     const sgn = (v, signed) => (signed && v > 0 ? '+' : signed && v < 0 ? '\u2212' : '');
     // Main line and sub line swap once hectares are known: hectares on top, percentage underneath.
-    const pair = (pct, ha, signed, tint = '') => {
+    const pair = (pct, ha, signed, tint = '', link = false) => {
         const st = tint ? ` style="${tint}"` : '';
+        const lk = (h) => link ? `<button type="button" class="target-link" title="Change the target in the natural vegetation cover optimizer">${h}</button>` : h;
         const pctHtml = `${sgn(pct, signed)}${Math.abs(pct)}<span class="info-unit">%</span>`;
-        if (totalHa === null) return { value: `<b${st}>${sgn(pct, signed)}${Math.abs(pct)}</b><span class="info-unit"${st}>%</span>`, sub: '' };
-        return { value: `<b${st}>${sgn(ha, signed)}${fmtHa(Math.abs(ha))}</b><span class="info-unit"${st}>ha</span>`, sub: `<span class="info-ha"${st}>${pctHtml}</span>` };
+        if (totalHa === null) return { value: lk(`<b${st}>${sgn(pct, signed)}${Math.abs(pct)}</b><span class="info-unit"${st}>%</span>`), sub: '' };
+        return { value: `<b${st}>${sgn(ha, signed)}${fmtHa(Math.abs(ha))}</b><span class="info-unit"${st}>ha</span>`, sub: `<span class="info-ha"${st}>${lk(pctHtml)}</span>` };
     };
     const item = (label, p, tip) =>
         `<div class="info-item"${tip ? ` title="${tip}"` : ''}><span class="info-label">${label}</span><span class="info-value">${p.value}</span>${p.sub}</div>`;
@@ -2973,13 +3064,18 @@ function renderCellSummary(cell, forest) {
         // Red when the reforestation needed is more than the plantable land available.
         const short = delta > 0 && ia !== null && (ia.TG - ia.F) > Math.round(designAreas(designState.data, designState.wetlandsExcluded).plantable);
         const tint = short ? 'color:#d32f2f' : delta > 0 ? 'color:#14803c' : delta < 0 ? 'color:#d32f2f' : '';
-        items.push(item('Target', pair(target, ia ? ia.TG : 0, false), 'Optimum set in the natural vegetation cover optimizer'));
+        items.push(item('Target', pair(target, ia ? ia.TG : 0, false, '', true), 'Optimum set in the natural vegetation cover optimizer'));
         const need = delta > 0 ? 'Reforestation required' : delta < 0 ? 'Deforestation required' : 'Target met';
         items.push(item(need, pair(delta, ia ? ia.TG - ia.F : 0, true, tint), `Change in forest area needed to reach ${target}%`));
     }
     document.getElementById('ndvi-site-info').innerHTML = items.join('');
 }
 
+// The target percentage in the design panel opens the optimizer on its last tab, to change the target interactively.
+document.getElementById('ndvi-site-info').addEventListener('click', (e) => {
+    if (!e.target.closest('.target-link')) return;
+    openYieldChart().then(() => document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click());
+});
 async function selectGridCell(coordinate) {
     const cell = gridCellAt(coordinate);
     if (!cell) return;
@@ -3008,6 +3104,9 @@ async function selectGridCell(coordinate) {
         (f) => (f.getGeometry().intersectsCoordinate(coordinate) ? f : undefined));
     if (hit) forest = hit.get('forest');
     renderCellSummary(cell, forest);
+    // In the agent's spatial design step, clicking a cell goes straight into the design (no separate Start button).
+    const autoDesign = () => { if (token === cellState.token && agentState.i >= AGENT_TURNS.findIndex((t) => t.id === 'handoff')) document.getElementById('cell-zoom-button').click(); };
+    if (forest !== undefined) autoDesign();
     if (forest === undefined) {
         try {
             forest = (await forestFractionsForCells([cell.ring], () => token === cellState.token))?.[0];
@@ -3017,6 +3116,7 @@ async function selectGridCell(coordinate) {
         }
         if (token !== cellState.token) return;
         renderCellSummary(cell, forest === undefined ? null : forest);
+        autoDesign();
     }
 }
 
@@ -3531,7 +3631,7 @@ function renderDesignPanel(message) {
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', excludedHa, 'Land that cannot be reforested: open water, developed land (buildings, roads, urban areas) and wetlands (NLCD classes 11, 12, 21, 22, 23, 24, 90, 95)')
         + '</div></div>'
         // Reserved message line: empty normally, so the layout never jumps when the design runs short of land.
-        + (needHa > ia.P ? designStrip(`Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('A summary of the situation as it is now', [['Hatched area', `<p><b>What it is</b> The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the forest cover target.</p><p><b>Target</b> ${Math.round(target)}% forest cover, the optimum set in the natural vegetation cover optimizer.</p>`]]));
+        + (needHa > ia.P ? `<div class="cd-verdict bad cd-short">Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available</div>` : '') + (designStrip('A summary of the situation as it is now', [['Hatched area', `<p><b>What it is</b> The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the forest cover target.</p><p><b>Target</b> ${Math.round(target)}% forest cover, the optimum set in the natural vegetation cover optimizer.</p>`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3628,7 +3728,7 @@ function renderReforestPanel(el, head, message) {
         + row('planted', rgb(DESIGN_COLOURS.planted), 'Reforestation', num(reforestHa), 'Planted on the lowest-yield plantable land first')
         + row('yield', rgb(yieldRampColour(0.5)), 'Average yield', grad, '')
         + '</div></div>'
-        + (short ? designStrip(`Not enough plantable land: ${fmtHa(ia.need)} ha needed, ${fmtHa(ia.P)} ha available`, [], true) : designStrip('The proposed reforestation plan', [['Average yield', `<p><b>Source</b> For every clear (cloud-free) Sentinel-2 scene, the pixel's NDVI is taken, each year's peak is kept and the peaks are averaged over all the years in the record.</p><p><b>Scale</b> Averaged over each 30 m land-cover cell (3 \u00d7 3 of the 10 m pixels) and smoothed over about 60 m.</p><p><b>Colours</b> NDVI is a proxy for yield: red is low, green is high.</p><p><b>Planting</b> Reforestation goes on the lowest-yield land first.</p>`]]));
+        + (short ? `<div class="cd-verdict bad cd-short">Not enough plantable land: ${fmtHa(ia.need)} ha needed, ${fmtHa(ia.P)} ha available</div>` : '') + (designStrip('The proposed reforestation plan', [['Average yield', `<p><b>Source</b> For every clear (cloud-free) Sentinel-2 scene, the pixel's NDVI is taken, each year's peak is kept and the peaks are averaged over all the years in the record.</p><p><b>Scale</b> Averaged over each 30 m land-cover cell (3 \u00d7 3 of the 10 m pixels) and smoothed over about 60 m.</p><p><b>Colours</b> NDVI is a proxy for yield: red is low, green is high.</p><p><b>Planting</b> Reforestation goes on the lowest-yield land first.</p>`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3859,6 +3959,7 @@ document.getElementById('cell-zoom-button').addEventListener('click', () => {
     const farmsToggle = document.getElementById('farms-toggle'); // farm boundaries just get in the way of the design
     if (farmsToggle.checked) { farmsToggle.checked = false; farmsToggle.dispatchEvent(new Event('change')); }
     cellHighlightLayer.changed();
+    agentSetRadio('cell-layer-none'); // the cell colourings (forest cover, reforestation target) are switched off for the design
     enterCellDesign();
     // Fill the free space to the right of the panel with the cell, ready for the next step
     // (the spatial reforestation design for it).
@@ -4451,7 +4552,7 @@ function drawOptimumChart(cv = ycCanvas) {
         ctx.textAlign = 'right'; ctx.fillText(String(y), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 5);
+    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 13);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText('Total production (relative)', 0, 0); ctx.restore();
     // Zones either side of the optimum, in the same colours as the reforestation layer on the map:
@@ -4463,7 +4564,7 @@ function drawOptimumChart(cv = ycCanvas) {
     ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'center';
     if (zx - px(0) > 70) { ctx.fillStyle = '#1e7a3c'; ctx.fillText('Reforest', (px(0) + zx) / 2, zb - 7); }
     if (px(100) - zx > 80) { ctx.fillStyle = '#b8470f'; ctx.fillText('Deforest', (zx + px(100)) / 2, zb - 7); }
-    ctx.strokeStyle = GREEN; ctx.lineWidth = 1.75; ctx.lineJoin = 'round';
+    ctx.strokeStyle = GREEN; ctx.lineWidth = 1.2; ctx.lineJoin = 'round';
     ctx.beginPath();
     for (let x = 0; x <= 100; x += 1) { const X = px(x), Y = py(idealProduction(x)); if (x === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
     ctx.stroke();
@@ -4472,8 +4573,14 @@ function drawOptimumChart(cv = ycCanvas) {
     ctx.strokeStyle = 'rgba(46, 107, 79, 0.45)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
     ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, cssH - B); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = 'white'; ctx.strokeStyle = GREEN; ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'white'; ctx.strokeStyle = GREEN; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(ox, oy, ycState.optDrag ? 4.5 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Small arrows either side of the marker: it can be dragged left and right.
+    ctx.fillStyle = GREEN;
+    for (const d of [-1, 1]) {
+        const bx = ox + d * 9, tipx = ox + d * 14;
+        ctx.beginPath(); ctx.moveTo(tipx, oy); ctx.lineTo(bx, oy - 3.5); ctx.lineTo(bx, oy + 3.5); ctx.closePath(); ctx.fill();
+    }
     // Plain, muted label (no pill) so it doesn't compete with the curve.
     ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
     const text = `Optimum ${OPTIMUM_PCT}%`, tw = ctx.measureText(text).width;
@@ -4539,7 +4646,7 @@ function drawPointsChart(cv, pointAlpha) {
         ctx.textAlign = 'right'; ctx.fillText(y.toFixed(decimals), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 5);
+    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 13);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText(prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
     ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
@@ -4568,7 +4675,7 @@ function drawPointsChart(cv, pointAlpha) {
         if (sxx > 0 && syy > 0) {
             const slope = sxy / sxx, icpt = my - slope * mx;
             const xa = Math.min(...pts.map((p) => p.x)), xb = Math.max(...pts.map((p) => p.x));
-            ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 2;
+            ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 1.3;
             ctx.beginPath(); ctx.moveTo(px(xa), py(slope * xa + icpt)); ctx.lineTo(px(xb), py(slope * xb + icpt)); ctx.stroke();
         }
     }
@@ -4578,10 +4685,11 @@ function drawPointsChart(cv, pointAlpha) {
     const outsideN = allLoaded.filter((f) => f.get('yieldOutside')).length;
     const loaded = allLoaded.filter((f) => !f.get('yieldOutside')); // farms with NDVI pixels under them
     const noYield = loaded.filter((f) => f.get('yieldValue') === null).length;
-    ycNote.textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} / ${totalFarmsInFile || loaded.length} farms in the NDVI cube \u00b7 ${ycState.cells} grid cells`
-        + (ycState.failedAreas ? ' \u00b7 some areas failed' : '');
+    document.getElementById('yc-stat-farms').textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} of ${totalFarmsInFile || loaded.length}`;
+    document.getElementById('yc-stat-cells').textContent = String(ycState.cells) + (ycState.failedAreas ? ' (some areas failed)' : '');
+    ycNote.textContent = '';
     // Detail stays out of the way, in the tooltip.
-    ycNote.title = [
+    document.getElementById('yield-chart-stats').title = [
         `${label} cells`,
         totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
         prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
@@ -4695,6 +4803,12 @@ ycCanvas.addEventListener('mouseleave', () => {
 ycCanvas.addEventListener('click', (event) => {
     const h = ycPointAt(event);
     if (!h) return;
+    if (ycDialog.classList.contains('agent-tool')) {
+        // Inside the agent's tool: just zoom to the farm, in the free space left of the tool, without opening its panel.
+        const dlg = ycDialog.getBoundingClientRect();
+        map.getView().fit(h.p.feature.getGeometry().getExtent(), { padding: [50, Math.round(window.innerWidth - dlg.left + 40), 50, 50], maxZoom: 17, duration: 500 });
+        return;
+    }
     selectFarmField(h.p.feature); // open the field's panel first, so its width is known
     // Centre the field in the free space between the panel's right edge and the right edge of the map.
     const panel = document.getElementById('ndvi-panel').getBoundingClientRect();
@@ -4711,7 +4825,7 @@ function ycOverOptHandle(event) {
     const hd = ycState.optHandle;
     if (ycState.mode !== 'optimum' || !hd) return false;
     const m = ycOptPos(event);
-    return Math.hypot(m.x - hd.x, m.y - hd.y) <= 11 || (Math.abs(m.x - hd.x) <= 9 && m.y > hd.y && m.y < ycCanvas.clientHeight - 46);
+    return Math.hypot(m.x - hd.x, m.y - hd.y) <= 11 || (Math.abs(m.x - hd.x) <= 18 && Math.abs(m.y - hd.y) <= 6) || (Math.abs(m.x - hd.x) <= 9 && m.y > hd.y && m.y < ycCanvas.clientHeight - 46);
 }
 let ycOptRaf = 0;
 function ycSetOptimumFromEvent(event) {
@@ -4825,10 +4939,23 @@ function agentSummariseSites() {
     const crops = Object.entries(byCrop).sort((a, b) => b[1] - a[1]);
     return { n: features.length, ha: agentHa(features), crops };
 }
+// While the agent works on an answer the box keeps the size it had, and the spare space shows a tractor at work.
+// The first-time set-up box shows a tractor driving along a road that lengthens behind it. The agent's work label
+// ("Finding your farms") stays a plain spinner line in the thread.
+const AGENT_TRACTOR = `<div class="ag-road"></div><div class="ag-tractor" aria-hidden="true">
+<svg viewBox="1 3.4 22 16.8" width="26" height="20" fill="#888"><path d="M19.5 12c.93 0 1.78.28 2.5.76V8c0-1.1-.9-2-2-2h-6.29l-1.06-1.06 1.41-1.41-.71-.71-3.53 3.53.71.71 1.41-1.41L13 6.71V9c0 1.1-.9 2-2 2h-.54c.95 1.06 1.54 2.46 1.54 4 0 .34-.04.67-.09 1h3.14c.25-2.25 2.14-4 4.45-4"/><path d="M19.5 13c-1.93 0-3.5 1.57-3.5 3.5s1.57 3.5 3.5 3.5 3.5-1.57 3.5-3.5-1.57-3.5-3.5-3.5m0 5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5M4 9h5c0-1.1-.9-2-2-2H4c-.55 0-1 .45-1 1s.45 1 1 1m5.83 4.82-.18-.47.93-.35c-.46-1.06-1.28-1.91-2.31-2.43l-.4.89-.46-.21.4-.9C7.26 10.13 6.64 10 6 10c-.53 0-1.04.11-1.52.26l.34.91-.47.18-.35-.93c-1.06.46-1.91 1.28-2.43 2.31l.89.4-.21.46-.9-.4C1.13 13.74 1 14.36 1 15c0 .53.11 1.04.26 1.52l.91-.34.18.47-.93.35c.46 1.06 1.28 1.91 2.31 2.43l.4-.89.46.21-.4.9c.55.22 1.17.35 1.81.35.53 0 1.04-.11 1.52-.26l-.34-.91.47-.18.35.93c1.06-.46 1.91-1.28 2.43-2.31l-.89-.4.21-.46.9.4c.22-.55.35-1.17.35-1.81 0-.53-.11-1.04-.26-1.52zm-2.68 3.95c-1.53.63-3.29-.09-3.92-1.62-.63-1.53.09-3.29 1.62-3.92 1.53-.63 3.29.09 3.92 1.62.64 1.53-.09 3.29-1.62 3.92"/></svg></div>`;
+const agentWork = (label) => label ? `<div class="ag-work"><i></i>${label}\u2026</div>` : '';
+function agentUnlock() {
+    const b = document.getElementById('agent-body');
+    b.style.minHeight = ''; // no default height: the box fits what is in it
+    b.classList.remove('locked');
+    agentState.locked = false;
+}
 function agentSay(html) {
     agentUi.thread.innerHTML = `<div class="ag-msg">${html}</div>`;
 }
 function agentRender(q) {
+    agentUnlock();
     agentUi.thread.innerHTML = `<div class="ag-msg">${q.html}</div>`;
     agentUi.replies.innerHTML = (q.replies || []).map((r, k) => `<button type="button" data-k="${k}">${escapeHtml(r)}</button>`).join('');
     agentUi.replies.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => agentAnswer(q.replies[Number(b.dataset.k)], q)));
@@ -4851,7 +4978,7 @@ function agentGridName() { return gridSizeMeters === SECTION_M ? 'BLM cells' : g
 function optimumToolCard(status) {
     return agentToolCard('optimum', 'Optimum vegetation cover', status,
         [['Input', `${farmCropFilter ? escapeHtml(farmCropFilter) : 'All crops'}, ${agentGridName()}, yield as ${agentState.yieldMetric || 'peak NDVI'}`],
-         ['Result', status === 'running' ? 'Fitting total production against forest cover…' : `Optimum <b>${optimumPct()}%</b> forest cover`]],
+         ['Result', status === 'running' ? 'Fitting total production against forest cover…' : status === 'wait' ? 'The share of forest that gives the highest total production' : `Optimum <b>${optimumPct()}%</b> forest cover`]],
         status === 'running' ? '' : 'Open tool');
 }
 function designToolCard() {
@@ -4885,14 +5012,21 @@ function agentToolIn(panelOrDialog) {
     const panel = document.getElementById('ndvi-panel');
     if (panel.classList.contains('design-mode')) return agentState.i >= handoffAt ? 'design' : null;
     const farmOpen = !!selectedFarmFeature && !panel.classList.contains('cell-mode');
-    return ((turn.id === 'yieldtool' && !agentState.yieldMetric) || agentState.reopenYield) && farmOpen ? 'yield' : null;
+    return (turn.id === 'yieldtool' || agentState.reopenYield) && farmOpen ? 'yield' : null;
 }
+// Each tool has a message for the footer (with an information icon) and a longer explanation behind the icon.
+// The metrics the satellite yield assessment can offer as the proxy for yield (peak NDVI is the one built so far).
+const YIELD_METRICS = [{ key: 'peak NDVI', label: 'Peak NDVI' }];
 const AGENT_TOOL_DEFS = {
-    yield: { name: 'Satellite yield assessment', go: () => 'Use peak NDVI as the yield measure' },
-    optimum: { name: 'Optimum vegetation cover', go: () => `Use ${optimumPct()}% as the target` },
-    design: { name: 'Spatial design', go: () => 'Finish this design' },
+    yield: { name: 'Satellite yield assessment', msg: 'Identify the metric to use and then return to the agent',
+        info: '<p><b>What it does</b> Shows the satellite record (NDVI) of the farm you click, through the growing seasons.</p><p><b>Your choice</b> Pick the metric that will be used as the proxy for crop yield, then return to the agent with the return icon at the top right.</p>' },
+    optimum: { name: 'Optimum vegetation cover', msg: 'Set the optimum and then return to the agent',
+        info: '<p><b>What it does</b> Helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms.</p><p><b>How are the values calculated?</b> Yield is the peak NDVI of each farm, the highest value across its cloud-free satellite scenes, scaled to an indicative t/ha. Natural vegetation cover is the share of each grid cell that is forest (NLCD 2024). Total production per cell is its mean yield times the share left as cropland.</p><p><b>Your choice</b> Change the target and watch the values update, then return to the agent with the return icon at the top right.</p>' },
+    design: { name: 'Spatial design', msg: 'Finish the design and then return to the agent', info: '' },
 };
-function agentToolBand(id) { return `${AGENT_TOOL_ICON}<span>Tool &middot; ${AGENT_TOOL_DEFS[id].name}</span>`; }
+const RETURN_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>';
+function agentToolBand(id) { return `${AGENT_TOOL_ICON}<span>Tool &middot; ${AGENT_TOOL_DEFS[id].name}</span><button type="button" class="tool-return" title="Return to agent" aria-label="Return to agent">${RETURN_ICON}</button>`; }
+function agentToolFoot(id) { const d = AGENT_TOOL_DEFS[id]; return `<span class="tf-help" tabindex="0">i<span class="tf-tip"><b>${d.name}</b>${d.info}</span></span><span>${d.msg}</span>`; }
 function syncToolRunning() {
     const pTool = agentToolIn('panel'), dTool = agentToolIn('dialog');
     const panel = document.getElementById('ndvi-panel');
@@ -4901,25 +5035,21 @@ function syncToolRunning() {
     agentState.panelTool = pTool; agentState.dialogTool = dTool;
     if (pTool) {
         document.getElementById('tool-band').innerHTML = agentToolBand(pTool);
-        document.getElementById('tool-go').textContent = AGENT_TOOL_DEFS[pTool].go();
+        document.getElementById('tool-foot').innerHTML = agentToolFoot(pTool);
     }
     if (dTool) {
         document.getElementById('yc-tool-band').innerHTML = agentToolBand(dTool);
-        document.getElementById('yc-tool-go').textContent = AGENT_TOOL_DEFS[dTool].go();
+        document.getElementById('yc-tool-foot').innerHTML = agentToolFoot(dTool);
     }
     const active = dTool || pTool;
     agentUi.panel.classList.toggle('tool-running', !!active);
     if (active) document.getElementById('agent-run-name').textContent = AGENT_TOOL_DEFS[active].name;
     const running = pTool === 'yield';
     if (running && !agentState.toolWasRunning) {
-        // Entering the yield tool: the cell colourings are not needed, so hide them (restored on leaving), and zoom
-        // to the grid cell that encloses the farm.
-        agentState.savedCellLayer = document.getElementById('reforest-toggle').checked ? 'reforest-toggle' : document.getElementById('forest-cells-toggle').checked ? 'forest-cells-toggle' : null;
+        // Entering the yield tool: the cell colourings are not needed, so hide them (and they stay hidden when the
+        // agent carries on), and zoom to the grid cell that encloses the farm.
         agentSetRadio('cell-layer-none');
         agentZoomToFarmCell(selectedFarmFeature);
-    } else if (!running && agentState.toolWasRunning && agentState.savedCellLayer) {
-        agentSetRadio(agentState.savedCellLayer);
-        agentState.savedCellLayer = null;
     }
     agentState.toolWasRunning = running;
 }
@@ -4930,12 +5060,11 @@ function agentToolDecide(id) {
     if (agentState.busy) return;
     let reply = '';
     if (id === 'yield') {
-        agentState.yieldMetric = 'peak NDVI'; // the one metric the tool offers so far
-        agentSetCheck('yield-toggle', true);
-        reply = 'Peak NDVI as yield';
+        clearSelection(); // the tool is finished: close its panel; the agent now asks which metric to use
+        reply = 'Satellite yield assessment';
     } else if (id === 'optimum') {
         document.getElementById('yield-chart-close').click();
-        agentSetRadio('reforest-toggle');
+        if (AGENT_TURNS[agentState.i].id === AGENT_TOOL_TURN[id]) agentSetRadio('reforest-toggle');
         reply = `${optimumPct()}% target`;
     } else if (id === 'design') {
         clearGridCell(true);
@@ -4946,6 +5075,8 @@ function agentToolDecide(id) {
     if (own) agentState.hist.push({ id: AGENT_TOOL_TURN[id], reply, tool: id });
     else { const h = agentState.hist.find((x) => x.id === AGENT_TOOL_TURN[id]); if (h) h.reply = reply; }
     syncToolRunning();
+    // Reopened later (from the design panel's target): just close it and carry on where the agent was.
+    if (id === 'optimum' && !own && agentState.i > AGENT_TURNS.findIndex((t) => t.id === 'optimum')) return;
     agentShow(own ? agentState.i + 1 : agentState.i);
 }
 function agentToolReturn(id) {
@@ -4960,19 +5091,17 @@ function agentToolReturn(id) {
 // Open a tool again from its chip in "Decisions so far".
 function agentReopenTool(id) {
     if (id === 'optimum') {
-        openYieldChart().then(() => document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click());
+        openYieldChart(); // opens on the Yield tab
     } else {
         agentState.reopenYield = id === 'yield';
         agentUi.thread.innerHTML = `<div class="ag-msg">${id === 'yield' ? 'Click a farm to look at its satellite record again.' : 'Click a grid cell, then start its spatial design again.'}</div>`;
         agentUi.replies.innerHTML = '';
     }
 }
-document.getElementById('tool-go').addEventListener('click', () => agentToolDecide(agentState.panelTool));
-document.getElementById('tool-back').addEventListener('click', () => agentToolReturn(agentState.panelTool));
-document.getElementById('yc-tool-go').addEventListener('click', () => agentToolDecide(agentState.dialogTool));
-document.getElementById('yc-tool-back').addEventListener('click', () => agentToolReturn(agentState.dialogTool));
+// The return icon at the top right of a tool accepts what the tool has produced and hands control back to the agent.
+document.getElementById('tool-band').addEventListener('click', (e) => { if (e.target.closest('.tool-return')) agentToolDecide(agentState.panelTool); });
+document.getElementById('yc-tool-band').addEventListener('click', (e) => { if (e.target.closest('.tool-return')) agentToolDecide(agentState.dialogTool); });
 new MutationObserver(syncToolRunning).observe(ycDialog, { attributes: true, attributeFilter: ['hidden'] });
-document.getElementById('reforest-target').addEventListener('input', () => { if (agentState.dialogTool) document.getElementById('yc-tool-go').textContent = AGENT_TOOL_DEFS.optimum.go(); }); // the button names the value
 function agentZoomToFarmCell(farm) {
     const center = getCenter(farm.getGeometry().getExtent());
     const cell = gridSizeMeters ? gridCellAt(center) : null;
@@ -4992,7 +5121,7 @@ agentUi.thread.addEventListener('click', (event) => {
     const b = event.target.closest('.ag-tool-open');
     if (!b) return;
     if (b.dataset.tool === 'optimum') {
-        openYieldChart().then(() => document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click());
+        openYieldChart(); // opens on the Yield tab
     } else if (b.dataset.tool === 'design') {
         document.getElementById('cell-zoom-button').click();
     }
@@ -5004,13 +5133,13 @@ const AGENT_TURNS = [
             if (!current_user && !agentState.demo) { agentState.waiting = true; return { html: 'Hi. Sign in (top right) and I will find the farms that supply the Star of the West mill.', replies: [] }; }
             agentState.waiting = false;
             if (!agentState.sites) {
-                agentSay('<div class="ag-work"><i></i>Finding your farms…</div>');
+                agentUi.thread.innerHTML = agentWork('Finding your farms');
                 await loadEveryFarm();
                 await new Promise((r) => setTimeout(r, 300));
                 agentState.sites = agentSummariseSites();
             }
             const st = agentState.sites;
-            const top = st.crops.slice(0, 3).map(([c, ha]) => `${escapeHtml(c.toLowerCase())}`).join(', ');
+            const top = st.crops.slice(0, 3).map(([c, ha]) => `${escapeHtml(c.toLowerCase())}`).join(', ') + (st.crops.length > 3 ? ` and ${st.crops.length - 3} other crop${st.crops.length - 3 > 1 ? 's' : ''}` : '');
             return { html: `Hi. I found <b>${st.n.toLocaleString('en-US')} farms</b> supplying the Star of the West mill, about <b>${fmtHa(st.ha)} ha</b>${top ? ` of ${top}` : ''}. Shall I analyse these, or do you want to bring your own?`,
                 replies: ['Use these farms', 'Upload my own'] };
         },
@@ -5025,10 +5154,15 @@ const AGENT_TURNS = [
         async prepare() {
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
-            const crops = agentState.sites.crops.slice(0, 3).map(([c]) => c);
-            return { html: `${note}Which crop should I focus on?`, replies: ['All crops', ...crops] };
+            const all = agentState.sites.crops.map(([c]) => c);
+            const more = agentState.cropMore;
+            const crops = more ? all : all.slice(0, 3);
+            return { html: `${note}${more ? `The farms grow ${all.length} crops. Pick one.` : 'Which crop should I focus on?'}`,
+                replies: ['All crops', ...crops, ...(!more && all.length > 3 ? ['More crops\u2026'] : [])] };
         },
         async apply(reply) {
+            if (reply === 'More crops\u2026') { agentState.cropMore = true; return 'stay'; }
+            agentState.cropMore = false;
             fillYieldChartCrops();
             const sel = document.getElementById('farm-crop-filter');
             sel.value = reply === 'All crops' ? '' : reply;
@@ -5079,34 +5213,35 @@ const AGENT_TURNS = [
             agentState.note = '';
             agentState.yieldMetric = null;
             agentSetCheck('farms-toggle', true);
-            return { html: `${note}For this I will use my <b>satellite yield assessment</b> tool. Click a farm on the map and look through its satellite record in the panel, to decide which measure best stands in for crop yield.</div>${yieldToolCard()}<div class="ag-msg" style="display:none">`, replies: [] };
+            return { html: `${note}For this I will use the <b>satellite yield assessment</b> tool. Click a farm on the map and look through its satellite record in the panel, to decide which measure best stands in for crop yield.</div>${yieldToolCard()}<div class="ag-msg" style="display:none">`, replies: [] };
         },
         async apply() {},
     },
     {
-        id: 'optimum', work: 'Setting the target',
+        // After the tool: the agent asks which of the metrics the satellite record offers should stand in for yield.
+        id: 'yieldmetric', work: 'Applying the metric',
+        async prepare() {
+            return { html: 'Which metric should I use as the proxy for crop yield?', replies: YIELD_METRICS.map((m) => m.label) };
+        },
+        async apply(reply) {
+            const m = YIELD_METRICS.find((x) => x.label === reply) || YIELD_METRICS[0];
+            agentState.yieldMetric = m.key;
+            agentSetCheck('yield-toggle', true);
+        },
+    },
+    {
+        id: 'optimum', work: '',
         async prepare() {
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
-            const intro = `${note}Next I will use my <b>optimum vegetation cover</b> tool: the share of forest at which total production is highest, once the cropland given up to trees is counted.`;
-            agentUi.thread.innerHTML = `<div class="ag-msg">${intro}</div>` + optimumToolCard('running');
-            await new Promise((r) => setTimeout(r, 1100));
-            return { html: `${intro}</div>${optimumToolCard('done')}<div class="ag-msg">The optimum is a set <b>${optimumPct()}%</b> for now, until the curve is fitted from the data. You can change it in the tool. Use it as the target?`,
-                replies: [`Use ${optimumPct()}%`, 'Open the tool first'] };
+            return { html: `${note}Next I will use my <b>optimum vegetation cover</b> tool. This tool helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms. Open the tool, set the value, then return to me.</div>${optimumToolCard('wait')}<div class="ag-msg" style="display:none">`, replies: [] };
         },
-        async apply(reply) {
-            if (reply === 'Open the tool first') {
-                await openYieldChart();
-                document.querySelector('#yield-chart-steps .yc-step[data-mode="optimum"]')?.click();
-                return 'stay';
-            }
-            agentSetRadio('reforest-toggle');
-        },
+        async apply() {},
     },
     {
         id: 'handoff', work: '',
         async prepare() {
-            return { html: `The cells are now coloured by how much forest they need to reach the target: <b>green cells need more forest</b>, orange ones have too much. For each cell I will use my <b>spatial design</b> tool, which places the trees and shelter belts. <b>Click a cell</b> to start.</div>${designToolCard()}<div class="ag-msg">Rolling out to all cells comes next.`, replies: [] };
+            return { html: `The cells are now coloured by how much forest they need to reach the target: <b>green cells need more forest</b>, orange ones have too much. For each cell I will use the <b>spatial design</b> tool, which places the trees and shelter belts. <b>Click a cell</b> to start.</div>${designToolCard()}`, replies: [] };
         },
         async apply() {},
     },
@@ -5121,7 +5256,7 @@ const AGENT_TURNS = [
 async function agentShow(i) {
     const token = ++agentState.token;
     while (i < AGENT_TURNS.length - 1 && AGENT_TURNS[i].skip && AGENT_TURNS[i].skip()) i++;
-    if (agentState.toolWasRunning) { agentState.toolWasRunning = false; if (agentState.savedCellLayer) { agentSetRadio(agentState.savedCellLayer); agentState.savedCellLayer = null; } }
+    if (agentState.toolWasRunning) agentState.toolWasRunning = false;
     agentState.i = i;
     agentUi.panel.classList.remove('tool-running');
     document.getElementById('ndvi-panel').classList.remove('agent-tool');
@@ -5141,7 +5276,7 @@ async function agentAnswer(reply, q) {
     const turn = AGENT_TURNS[agentState.i];
     agentState.hist.push({ id: turn.id, reply });
     agentUi.replies.innerHTML = '';
-    agentUi.thread.innerHTML = `<div class="ag-msg me"><span>${escapeHtml(reply)}</span></div>` + (turn.work ? `<div class="ag-work"><i></i>${turn.work}…</div>` : '');
+    agentUi.thread.innerHTML = `<div class="ag-msg me"><span>${escapeHtml(reply)}</span></div>` + agentWork(turn.work || '');
     let outcome;
     try { outcome = await turn.apply(reply); } catch (e) { console.error('Agent step failed:', e); }
     await new Promise((r) => setTimeout(r, 500));
@@ -5179,6 +5314,7 @@ function syncLayersBox() {
 }
 ['farms-toggle', 'nlcd-toggle'].forEach((id) => document.getElementById(id).addEventListener('change', syncLayersBox));
 syncLayersBox();
+document.getElementById('lb-close').addEventListener('click', () => { document.getElementById('grid-selector').classList.remove('open'); document.getElementById('agent-layers').setAttribute('aria-expanded', 'false'); });
 document.getElementById('agent-layers').addEventListener('click', (event) => {
     const open = document.getElementById('grid-selector').classList.toggle('open');
     event.currentTarget.setAttribute('aria-expanded', String(open));
@@ -5190,6 +5326,35 @@ document.getElementById('agent-collapse').addEventListener('click', (event) => {
 });
 window.addEventListener('sotw-auth', () => { if (current_user && agentState.waiting && !agentState.busy) agentShow(agentState.i); });
 agentShow(0);
+// Jump straight to a step: ?step=<id> in the address, or agentJump('<id>') from the console. Every earlier step is run with
+// its usual answer, so the map and the choices are set up as if you had clicked through. Step ids: sites, crop, grid,
+// landcover, yield, yieldtool, yieldmetric, optimum, handoff, rollout.
+const AGENT_DEFAULT_REPLIES = { sites: 'Use these farms', crop: 'All crops', grid: 'Go with BLM cells', landcover: 'Carry on', yield: 'Use satellite data', yieldmetric: 'Peak NDVI' };
+async function agentJump(id) {
+    const target = AGENT_TURNS.findIndex((t) => t.id === id);
+    if (target < 0) { console.warn('Unknown step:', id, 'Steps:', AGENT_TURNS.map((t) => t.id).join(', ')); return; }
+    agentState.busy = true;
+    try {
+        while (!current_user) await new Promise((r) => window.addEventListener('sotw-auth', r, { once: true }));
+        agentState.hist = [];
+        for (let i = 0; i < target; i++) {
+            const turn = AGENT_TURNS[i];
+            agentState.i = i;
+            if (turn.skip && turn.skip()) continue;
+            const q = await turn.prepare();
+            if (turn.id === 'yieldtool') { agentState.hist.push({ id: turn.id, reply: 'Satellite yield assessment', tool: 'yield' }); continue; }
+            const replies = (q && q.replies) || [];
+            const reply = replies.includes(AGENT_DEFAULT_REPLIES[turn.id]) ? AGENT_DEFAULT_REPLIES[turn.id] : replies[0];
+            if (!reply) continue;
+            await turn.apply(reply);
+            agentState.hist.push({ id: turn.id, reply });
+        }
+    } catch (e) { console.error('Jump failed:', e); }
+    agentState.busy = false;
+    agentShow(target);
+}
+window.agentJump = agentJump;
+{ const step = new URLSearchParams(window.location.search).get('step'); if (step) agentJump(step); }
 if (IS_LOCAL_DEV) {
     // Test hook (localhost only): pretend a few sites are loaded so the conversation can be tried without signing in.
     window.__agent = { map, state: agentState, turns: AGENT_TURNS, show: agentShow, async cube() { return cubeBoundsLonLat(await loadNdviData()); }, demo() {

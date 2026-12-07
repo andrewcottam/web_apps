@@ -93,12 +93,15 @@
     }
     #yield-chart-dialog[hidden] { display: none; }
     #yield-chart-dialog .info-card { position: relative; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.28); width: 340px; box-sizing: border-box; padding: 0; color: #333; font-size: 13px; }
-    #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; }
+    #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; display: flex; align-items: center; min-height: 28px; box-sizing: content-box; }
+    #yield-chart-dialog.agent-tool #yield-chart-header { padding-right: 16px; }
+    #yield-chart-header #yield-chart-opt .k { font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: rgba(255,255,255,.7); }
+    #yield-chart-header #yield-chart-opt .u { color: rgba(255,255,255,.8); }
     #yield-chart-dialog h2 { margin: 0; font-size: 14px; font-weight: 600; }
-    #yield-chart-body { position: relative; padding: 10px 16px 12px; }
+    #yield-chart-body { position: relative; padding: 12px 16px 10px; }
     #farm-crop-filter { margin: 2px 0; width: auto; max-width: 200px; height: auto; font-size: 12px; line-height: 1.3; padding: 1px 3px; border: 1px solid #ccc; border-radius: 4px; background: white; color: #444; }
-    #yield-chart-canvas { width: 100%; height: 214px; display: block; margin: 8px 0 10px; }
-    #yield-chart-sub { display: flex; align-items: center; height: 26px; box-sizing: content-box; gap: 8px; margin-bottom: 9px; padding-bottom: 8px; border-bottom: 1px solid #eee; font-size: 13px; color: #222; }
+    #yield-chart-canvas { width: 100%; height: 214px; display: block; margin: 8px 0 2px; }
+    #yield-chart-sub { display: flex; align-items: center; height: 22px; box-sizing: content-box; gap: 8px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #eee; font-size: 13px; color: #222; }
     #yield-chart-opt { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
     #yield-chart-opt input { width: 42px; height: auto; padding: 1px 4px; font-size: 12px; text-align: right; border: 1px solid #ccc; border-radius: 4px; }
     #yield-chart-opt .u { color: #777; font-size: 12px; }
@@ -110,10 +113,15 @@
     .yc-step:first-child { margin-left: 0; padding-left: 0; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%); }
     .yc-step.done { background: #eaf4ee; color: #3d6b52; }
     .yc-step.active { background: #cde5d8; color: #1f4a35; font-weight: 600; }
-    #yield-chart-dialog.loading #yield-chart-canvas, #yield-chart-dialog.loading #yield-chart-steps, #yield-chart-dialog.loading #yield-chart-sub { display: none; }
+    #yield-chart-dialog.loading #yield-chart-canvas, #yield-chart-dialog.loading #yield-chart-steps, #yield-chart-dialog.loading #yield-chart-stats { display: none; }
     #yield-chart-howto { display: inline-block; margin-top: 5px; font-size: 10.5px; color: #2e6b4f; }
     #yield-chart-dialog.loading #yield-chart-howto { display: none; }
+    #yield-chart-stats { display: flex; gap: 22px; padding: 0 0 9px; margin-bottom: 12px; border-bottom: 1px solid #eee; }
+    #yield-chart-stats .k { display: block; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    #yield-chart-stats b { display: block; margin-top: 5px; font-size: 15px; font-weight: 600; color: #222; }
+    #yield-chart-note:empty { background: none; } /* keeps its height when empty so the box never changes size between tabs */
     #yield-chart-note { padding-top: 8px; border-top: 1px solid #e8e8e8; font-size: 10.5px; line-height: 1.35; color: #666; }
+    #yield-chart-note { margin: 0; box-sizing: border-box; height: 21px; padding: 3px 8px; border: none; border-radius: 5px; background: #fff3cd; color: #7a5800; font-size: 10.5px; line-height: 1.3; font-weight: 500; }
     #farm-hover-tip, #yield-chart-tip, #ndvi-point-tip {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: white; color: #333; border-radius: 8px; pointer-events: none;
@@ -199,8 +207,10 @@
       background: white;
       border-radius: 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-      padding: 8px 12px;
-      font-size: 13px;
+      padding: 10px 14px 12px;
+      width: 340px;
+      box-sizing: border-box;
+      font-size: 12px;
       color: #444;
     }
     #grid-selector.open { display: block; }
@@ -219,14 +229,26 @@
     #agent-panel.collapsed #agent-body { display: none; }
     #agent-past { margin-top: 8px; font-size: 11px; color: #999; }
     #agent-past:empty { display: none; }
-    #agent-past .chip { display: inline-block; margin: 0 4px 4px 0; padding: 1px 8px; border-radius: 999px; background: #f3f3f3; color: #666; font-size: 11px; cursor: pointer; border: none; font-family: inherit; }
+    #agent-past .chip { display: inline-flex; align-items: center; vertical-align: middle; height: 22px; line-height: 1; box-sizing: border-box; margin: 0 4px 4px 0; padding: 0 8px; border-radius: 999px; background: #f3f3f3; color: #666; font-size: 11px; cursor: pointer; border: none; font-family: inherit; }
     #agent-past .chip:hover { background: #e8e8e8; }
-    #agent-past .chip.tool { display: inline-flex; align-items: center; gap: 4px; }
+    #agent-past .chip.tool { gap: 4px; }
+    #agent-past .chip svg { flex: none; display: block; }
     #agent-past .chip.tool svg { color: #888; }
     .ag-msg { margin: 8px 0; line-height: 1.5; }
     .ag-msg.me { text-align: right; }
     .ag-msg.me span { display: inline-block; background: #f0f0f0; border-radius: 12px; padding: 4px 11px; }
-    .ag-work { font-size: 12px; color: #888; display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+    #agent-body { display: flex; flex-direction: column; }
+    #agent-body #agent-thread { flex: 1 1 auto; }
+    #setup-scene { position: relative; flex: none; width: 110px; height: 26px; overflow: hidden; }
+    .ag-tractor { position: absolute; bottom: 5px; left: 0; animation: ag-drive 5s linear infinite; }
+    .ag-tractor svg { display: block; animation: ag-bump 0.4s ease-in-out infinite; }
+    .ag-road { position: absolute; left: 0; bottom: 2px; height: 1px; background: #e2e2e2; animation: ag-lay 5s linear infinite; }
+    .ag-wheel { animation: ag-roll 1.2s linear infinite; }
+    @keyframes ag-drive { from { left: 0; } to { left: calc(100% - 26px); } }
+    @keyframes ag-lay { from { width: 26px; } to { width: 100%; } }
+    @keyframes ag-bump { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+    @keyframes ag-roll { to { transform: rotate(360deg); } }
+    .ag-work { font-size: 12px; color: #888; display: flex; align-items: center; gap: 6px; margin: 12px 0 10px; }
     .ag-work i { width: 12px; height: 12px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     .ag-tool { margin: 8px 0; border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; overflow: hidden; }
     .ag-tool-h { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: #666; border-bottom: 1px solid #ececec; }
@@ -241,6 +263,7 @@
     .ag-tool-open:hover { background: #eaf4ee; border-color: #8cbf9f; }
     #agent-running { display: none; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
     #agent-panel.tool-running #agent-running { display: flex; }
+    #agent-panel.tool-running #agent-body { min-height: 0 !important; }
     #agent-panel.tool-running #agent-past, #agent-panel.tool-running #agent-thread, #agent-panel.tool-running #agent-replies, #agent-panel.tool-running #agent-form { display: none; }
     #agent-running .ag-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #eeeeee; color: #555; font-size: 12px; font-weight: 600; }
     #agent-running .ag-chip svg { color: #888; }
@@ -250,16 +273,25 @@
     .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: #eceff1; color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
     .tool-band svg { flex: none; color: #777; }
     .tool-foot { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid #eee; background: white; }
-    .tool-foot button { padding: 4px 13px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; }
-    .tool-foot .tf-back { border: 1px solid #d6d6d6; background: white; color: #666; }
-    .tool-foot .tf-back:hover { background: #f2f2f2; }
-    .tool-foot .tf-go { border: 1px solid #8cbf9f; background: #eaf4ee; color: #1f4a35; font-weight: 600; }
-    .tool-foot .tf-go:hover { background: #dcefe3; }
+    .tool-foot { justify-content: flex-start; gap: 8px; font-size: 12px; color: #666; line-height: 1.4; }
+    .tool-foot .tf-help { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid #b5b5b5; color: #777; font-size: 10px; font-weight: 700; font-style: italic; cursor: help; }
+    .tool-foot .tf-help:hover, .tool-foot .tf-help:focus { background: #f0f0f0; outline: none; }
+    .tool-foot .tf-tip { display: none; position: absolute; left: -8px; bottom: calc(100% + 10px); width: 300px; box-sizing: border-box; padding: 10px 13px; background: white; color: #444; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.06); font-size: 12px; font-weight: 400; font-style: normal; line-height: 1.45; text-align: left; z-index: 60; cursor: default; }
+    .tool-foot .tf-help:hover .tf-tip, .tool-foot .tf-help:focus .tf-tip { display: block; }
+    .tool-foot .tf-tip b { display: block; margin-bottom: 4px; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    .tool-foot .tf-tip p { margin: 0 0 7px; }
+    .tool-foot .tf-tip p:last-child { margin-bottom: 0; }
+    .tool-foot .tf-tip p b { display: inline; margin: 0 5px 0 0; }
+    .tool-band .tool-return { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 1px solid #c9ced2; border-radius: 6px; background: white; color: #555; cursor: pointer; }
+    .tool-band .tool-return:hover { background: #e2f0e7; border-color: #8cbf9f; color: #1f4a35; }
+    #ndvi-panel.design-mode > .tool-foot { display: none; }
     .agent-tool > .tool-band, .agent-tool .tool-band.in { display: flex; }
     .agent-tool > .tool-foot, .agent-tool .tool-foot.in { display: flex; }
     #ndvi-panel > .tool-band { margin: -14px -18px 0; border-radius: 10px 10px 0 0; }
     #ndvi-panel.agent-tool #ndvi-panel-header { margin-top: 0; border-radius: 0; }
-    #ndvi-panel > .tool-foot { margin: 10px -18px -14px; padding-right: 48px; border-radius: 0 0 10px 10px; }
+    #ndvi-panel > .tool-foot { margin: 10px -18px -10px; padding-right: 48px; border-radius: 0 0 10px 10px; }
+    #ndvi-panel.agent-tool #ndvi-panel-footer { bottom: 7px; }
+    #ndvi-panel.agent-tool #ndvi-panel-close { display: none; }
     #yield-chart-dialog .tool-band { border-radius: 12px 12px 0 0; }
     #yield-chart-dialog.agent-tool #yield-chart-header { border-radius: 0; }
     #yield-chart-dialog .tool-foot { border-radius: 0 0 12px 12px; }
@@ -271,22 +303,40 @@
     #agent-form { display: flex; gap: 6px; margin-top: 4px; }
     #agent-form input { flex: 1; min-width: 0; border: 1px solid #d6d6d6; border-radius: 8px; padding: 5px 9px; font: inherit; }
     #agent-form button { border: 1px solid #d6d6d6; background: white; border-radius: 8px; width: 30px; cursor: pointer; font-size: 14px; }
+    #grid-selector .lb-title { display: flex; align-items: center; justify-content: space-between; font-weight: 500; font-size: 13px; color: white; background: #2e6b4f; margin: -10px -14px 10px; padding: 8px 14px; border-radius: 10px 10px 0 0; }
+    #grid-selector #lb-close { border: none; background: none; color: rgba(255,255,255,0.75); font-size: 20px; line-height: 1; padding: 0 2px; margin-right: -2px; cursor: pointer; border-radius: 4px; }
+    #grid-selector #lb-close:hover { color: white; background: rgba(255,255,255,0.15); }
+    .ol-zoom { top: auto; left: auto; bottom: 36px; right: 0.5em; display: flex; flex-direction: column; } /* stacked above the information button so its credit has room */
+    .ol-zoom .ol-zoom-in, .ol-zoom .ol-zoom-out { margin: 1px; }
+    .ol-zoom-farms { position: absolute; bottom: 84px; right: 0.5em; }
+    .ol-zoom-farms button { display: flex; align-items: center; justify-content: center; margin: 1px; }
     #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
-    #grid-selector .lb-section + .lb-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee; }
-    #grid-selector .lb-layer { display: flex; align-items: center; gap: 8px; }
-    #grid-selector .lb-layer label { display: flex; align-items: center; gap: 6px; flex: 1; white-space: nowrap; cursor: pointer; font-weight: 600; }
-    #grid-selector .lb-layer input[type="range"] { width: 60px; flex: none; }
-    #grid-selector .lb-pct { width: 34px; text-align: right; color: #777; font-size: 12px; }
-    #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #444; font-size: 12px; cursor: pointer; }
-    #grid-selector .lb-sub { padding: 4px 0 0 20px; }
+    #grid-selector .lb-section + .lb-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid #eee; }
+    #grid-selector .lb-layer { display: grid; grid-template-columns: 1fr 64px 32px; align-items: center; column-gap: 8px; min-height: 22px; }
+    #grid-selector .lb-layer label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font-weight: 400; color: #333; padding: 0; }
+    #grid-selector .lb-layer input[type="range"] { width: 64px; margin: 0; }
+    #grid-selector .lb-layer:not(:has(label input:checked)) > input[type="range"], #grid-selector .lb-layer:not(:has(label input:checked)) > .lb-pct { visibility: hidden; } /* sliders only show while the layer is on */
+    #grid-selector .lb-pct { text-align: right; color: #888; font-size: 11px; }
+    #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #555; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+    #grid-selector .lb-sub { padding: 3px 0 2px 22px; }
+    #grid-selector #lb-nlcd { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; padding-left: 0; }
+    #grid-selector #lb-nlcd > .lb-row:first-child { grid-column: 1 / -1; }
+    #grid-selector #lb-nlcd.fallback { display: block; }
+    #grid-selector #lb-nlcd[hidden] { display: none; }
     #grid-selector .lb-legend { padding-left: 20px; font-size: 11px; color: #777; }
     #grid-selector .lb-legend[hidden] { display: none; }
+    #grid-selector #lb-yield-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    #grid-selector #lb-yield-legend { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+    #grid-selector #lb-yield-legend[hidden] { display: none; }
+    #grid-selector .lb-ramp { display: inline-block; width: 46px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(215,48,39), rgb(254,224,139), rgb(26,152,80)); }
+    #grid-selector .lb-ramp-l { font-size: 11px; color: #999; }
     #grid-selector .lb-sw { flex: none; width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.2); }
     #grid-selector input[type="checkbox"] { cursor: pointer; accent-color: #6b9b5e; margin: 0; }
-    #grid-selector #farm-crop-filter { font-size: 12px; line-height: 1.3; padding: 1px 3px; border: 1px solid #ccc; border-radius: 4px; background: white; color: #444; }
+    #grid-selector #farm-crop-filter { width: 100%; font-size: 11.5px; line-height: 1.3; padding: 2px 4px; border: 1px solid #ccc; border-radius: 4px; background: white; color: #444; }
     #grid-selector #farms-note { color: #b3261e; font-size: 12px; padding-left: 20px; }
     #grid-selector #farms-note[hidden], #grid-selector .lb-sub[hidden] { display: none; }
     #grid-selector label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+    #grid-selector .lb-sub[hidden] { display: none; }
     #grid-selector .info-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border: 1px solid #999; border-radius: 50%; font-size: 10px; font-weight: 600; color: #555; cursor: help; vertical-align: 1px; }
     #grid-selector .info-tip .info-tip-text { display: none; position: absolute; left: -6px; top: 22px; width: 230px; padding: 8px 10px; background: #333; color: white; border-radius: 6px; font-size: 11px; font-weight: 400; line-height: 1.4; z-index: 30; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
     #grid-selector .info-tip:hover .info-tip-text, #grid-selector .info-tip:focus .info-tip-text { display: block; }
@@ -310,7 +360,7 @@
       display: none;
       position: absolute;
       top: 10px;
-      left: 52px;
+      left: 20px;
       width: 460px;
       max-width: calc(100vw - 40px);
       background: white;
@@ -348,6 +398,8 @@
     #ndvi-panel-title .panel-title-ha { margin-left: auto; margin-right: 14px; font-size: 12px; font-weight: 700; color: white; }
     #ndvi-panel-title .panel-title-ha b { font-weight: 700; }
     #ndvi-site-info .info-ha { color: #888; font-size: 11px; }
+    #ndvi-site-info .target-link { border: none; background: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+    #ndvi-site-info .target-link:hover { color: #2e6b4f; }
     #cell-design .cd-budget { display: flex; gap: 22px; padding: 8px 0 10px; border-top: 1px solid #eee; }
     #cell-design .cd-budget .info-label { display: block; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
     #cell-design .cd-budget b { font-size: 15px; }
@@ -404,6 +456,7 @@
     #cell-design .cd-cbl { color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
     #cell-design .cd-cbi b { color: #333; font-size: 12px; font-weight: 700; }
     #cell-design .cd-cbs { color: #888; font-size: 11px; }
+    #cell-design .cd-verdict.cd-short { position: absolute; left: 0; right: 34px; bottom: 38px; margin: 0; padding: 3px 9px; white-space: nowrap; font-size: 11px; }
     #cell-design .cd-msg .cd-verdict { margin: 0; padding: 3px 9px; white-space: nowrap; font-size: 12px; }
     #cell-zoom-button { padding: 6px 14px; border: 1px solid #2c4a6e; border-radius: 8px; background: #2c4a6e; color: white; font-size: 13px; cursor: pointer; }
     #cell-zoom-button:hover { background: #3a5d89; }
@@ -834,7 +887,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-BR_cjQZR.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-5BrfDqrX.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -844,14 +897,22 @@
   <div id="build-version"></div>
   <div id="agent">
   <div id="grid-selector">
+    <div class="lb-title"><span>Layers</span><button type="button" id="lb-close" title="Close" aria-label="Close layers">&times;</button></div>
     <div class="lb-section">
       <div class="lb-layer"><label><input type="checkbox" id="farms-toggle" checked> Farm boundaries</label>
         <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span></div>
       <div id="farms-note" hidden>Sign in (top right) to see these</div>
-      <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select></div>
+      <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select>
+        <div id="lb-yield-row"><label class="lb-row"><input type="checkbox" id="lb-yield" disabled> Colour by yield (peak NDVI)</label>
+        <span id="lb-yield-legend" hidden><span class="lb-ramp"></span><span class="lb-ramp-l">low to high</span></span></div></div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="lb-grid"> Grid cells</label></div>
+      <div class="lb-layer"><label><input type="checkbox" id="cube-extent-toggle"> Satellite data extent</label>
+        <input type="range" id="cube-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Satellite data extent opacity"><span class="lb-pct"><span id="cube-opacity-value">100</span>%</span></div>
+    </div>
+    <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="lb-grid"> Grid cells</label>
+        <input type="range" id="grid-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Grid cells opacity"><span class="lb-pct"><span id="grid-opacity-value">100</span>%</span></div>
       <div id="lb-grid-sub" class="lb-sub">
         <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover (% of cell)</label>
         <label class="lb-row"><input type="checkbox" id="lb-reforest"> Reforestation target</label>
@@ -924,7 +985,7 @@
       <button type="button" id="agent-layers" class="ag-btn" aria-expanded="false">Layers</button>
       <button type="button" id="agent-collapse" class="ag-btn ag-icon" title="Minimise" aria-label="Minimise">&minus;</button></div>
     <div id="agent-body">
-      <div id="agent-running"><span class="ag-chip"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></svg><span id="agent-run-name">Tool</span><span class="ag-spin"></span></span><span class="ag-run-sub">Running. I will carry on when the tool is finished.</span></div>
+      <div id="agent-running"><span class="ag-chip"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></svg><span id="agent-run-name">Tool</span><span class="ag-spin"></span></span><span class="ag-run-sub">Running a tool. I will continue when it is done.</span></div>
       <div id="agent-past"></div>
       <div id="agent-thread"></div>
       <div id="agent-replies"></div>
@@ -937,13 +998,14 @@
     <div class="info-card">
       <div class="tool-band in" id="yc-tool-band"></div>
       <div id="yield-chart-header">
-        <h2 id="yield-chart-title">Natural vegetation cover optimizer</h2>
+        <h2 id="yield-chart-title"><span id="yield-chart-crop-name">All crops</span></h2>
+        <label id="yield-chart-opt" hidden style="display:none"><span class="k">Optimum</span><input type="number" id="reforest-target" min="0" max="100" value="60" title="For modelling only: in the workflow this optimum comes from the data. Sets the optimum shown here and the reforestation target on the grid cells."><span class="u">%</span></label>
         <button type="button" id="yield-chart-close" aria-label="Close">&times;</button>
       </div>
       <div id="yield-chart-body">
-        <div id="yield-chart-sub">
-          <span class="k">Crop</span><b id="yield-chart-crop-name">All crops</b>
-          <label id="yield-chart-opt" style="visibility:hidden"><span class="k">Optimum</span><input type="number" id="reforest-target" min="0" max="100" value="60" title="For modelling only: in the workflow this optimum comes from the data. Sets the optimum shown here and the reforestation target on the grid cells."><span class="u">%</span></label>
+        <div id="yield-chart-stats">
+          <div><span class="k">Farms with yield data</span><b id="yc-stat-farms">&ndash;</b></div>
+          <div><span class="k">Grid cells</span><b id="yc-stat-cells">&ndash;</b></div>
         </div>
         <div id="yield-chart-steps">
           <button type="button" class="yc-step active" data-mode="yield">Yield</button>
@@ -953,9 +1015,8 @@
         <canvas id="yield-chart-canvas"></canvas>
         <div id="yield-chart-tip" hidden></div>
         <div id="yield-chart-note"></div>
-        <a href="#" id="yield-chart-howto">How are these values calculated?</a>
       </div>
-      <div class="tool-foot in" id="yc-tool-foot"><button type="button" class="tf-back" id="yc-tool-back">Return to agent</button><button type="button" class="tf-go" id="yc-tool-go"></button></div>
+      <div class="tool-foot in" id="yc-tool-foot"></div>
     </div>
   </div>
 
@@ -1014,7 +1075,7 @@
   </div>
 
   <div id="setup-box" hidden>
-    <span class="setup-spinner"></span>
+    <div id="setup-scene" aria-hidden="true"></div>
     <div>
       <div class="setup-title">Setting up for the first time</div>
       <div id="setup-progress" class="setup-line">Downloading the satellite data…</div>
@@ -1144,7 +1205,7 @@
         </div>
       </details>
     </div>
-    <div class="tool-foot" id="tool-foot"><button type="button" class="tf-back" id="tool-back">Return to agent</button><button type="button" class="tf-go" id="tool-go"></button></div>
+    <div class="tool-foot" id="tool-foot"></div>
     <div id="ndvi-panel-footer">
       <button id="ndvi-settings-button" title="Chart settings" aria-label="Chart settings">
         <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
