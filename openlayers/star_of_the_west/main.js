@@ -6,6 +6,8 @@ import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import TileWMS from 'ol/source/TileWMS';
+import TileImage from 'ol/source/TileImage';
+import { createXYZ } from 'ol/tilegrid';
 import ImageCanvas from 'ol/source/ImageCanvas';
 import ImageStatic from 'ol/source/ImageStatic';
 import { Fill, Stroke, Style, Text } from 'ol/style';
@@ -197,6 +199,109 @@ const nlcdLayer = new TileLayer({
 });
 map.addLayer(nlcdLayer);
 
+// ---- Notices and the land cover fallback ------------------------------------
+// A small dismissible banner for problems with outside data services.
+function showDataNotice(html) {
+    const n = document.getElementById('data-notice');
+    document.getElementById('data-notice-text').innerHTML = html;
+    n.hidden = false;
+}
+document.getElementById('data-notice-close').addEventListener('click', () => { document.getElementById('data-notice').hidden = true; });
+
+// When the USGS (MRLC) server is down, the land cover display switches to Esri's open 10 m land cover
+// (Impact Observatory, Sentinel-2, 2024), which has different classes, so the class filter is hidden.
+// The forest-cover and cell-design analysis switch to it too (see loadLandCoverImage).
+const ESRI_LC_URL = 'https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage';
+const esriLandCoverLayer = new TileLayer({
+    visible: false,
+    opacity: 0.75,
+    zIndex: OVERLAY_Z_INDEX + 1,
+    source: new TileImage({
+        tileGrid: createXYZ({ tileSize: 256 }),
+        projection: 'EPSG:3857',
+        crossOrigin: 'anonymous',
+        attributions: 'Land cover: Esri, Impact Observatory, Microsoft (Sentinel-2 10 m, 2024)',
+        tileUrlFunction: (tc) => {
+            if (!tc) return undefined;
+            const [z, x, y] = tc;
+            const ext = createXYZ({ tileSize: 256 }).getTileCoordExtent([z, x, y]);
+            return ESRI_LC_URL + '?' + new URLSearchParams({
+                bbox: ext.join(','), bboxSR: '3857', imageSR: '3857', size: '256,256', format: 'png', transparent: 'true',
+                time: String(Date.UTC(2024, 6, 1)), f: 'image',
+            });
+        },
+    }),
+});
+map.addLayer(esriLandCoverLayer);
+let nlcdFallback = false;
+let nlcdErrors = 0;
+function syncLandCoverLayers() {
+    const on = document.getElementById('nlcd-toggle').checked;
+    nlcdLayer.setVisible(on && !nlcdFallback);
+    esriLandCoverLayer.setVisible(on && nlcdFallback);
+    const classes = document.querySelector('#lb-nlcd');
+    if (classes) classes.classList.toggle('fallback', nlcdFallback);
+}
+let nlcdNoticeShown = false;
+// Called when any NLCD request fails after its retries (display tiles, forest-cover images).
+function reportNlcdDown() {
+    if (nlcdNoticeShown) return;
+    nlcdNoticeShown = true;
+    nlcdFallback = true;
+    syncLandCoverLayers();
+    showDataNotice('<b>The USGS NLCD land cover service is not responding.</b> The map is showing Esri\u2019s 10 m land cover (2024) instead, for the map and for forest cover and cell design. Its classes differ, so forest figures may differ slightly from NLCD; each result records its source and year. Reload the page to try NLCD again.');
+}
+// Land cover used for the analysis (forest share, cell design). NLCD first; if it fails, Esri's 10 m land cover
+// stands in. Every result records which source and year it came from.
+const NLCD_YEAR = 2024, ESRI_LC_YEAR = 2024;
+const LC_SOURCES = {
+    nlcd: { key: 'nlcd', name: 'NLCD', year: NLCD_YEAR },
+    esri: { key: 'esri', name: 'Esri 10 m land cover', year: ESRI_LC_YEAR },
+};
+// Esri's classes mapped onto the same kinds as NLCD: [kind, rgb]. Snow/ice and clouds are treated as no data.
+const ESRI_PALETTE = [
+    ['forest', [53, 130, 33]], ['water', [26, 91, 171]], ['wetland', [135, 209, 158]], ['open', [255, 219, 92]],
+    ['developed', [237, 2, 42]], ['open', [237, 233, 228]], ['open', [239, 207, 168]],
+];
+let lastLandCover = null; // the source object last used by the analysis
+function landCoverLabel() { const l = lastLandCover || LC_SOURCES.nlcd; return `${l.name} ${l.year}`; }
+function forestRgbFor(src) { return src.key === 'esri' ? [ESRI_PALETTE[0][1]] : NLCD_FOREST_RGB; }
+async function loadLandCoverImage(minLon, minLat, maxLon, maxLat, W, H) {
+    const bbox = [minLon, minLat, maxLon, maxLat].join(',');
+    const load = async (url, attempts) => {
+        for (let a = 0; a < attempts; a++) {
+            if (a) await new Promise((r) => setTimeout(r, 1500 * a));
+            const cand = new Image();
+            cand.crossOrigin = 'anonymous';
+            try {
+                await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('land cover image timed out')), 20000); cand.onload = () => { clearTimeout(t); res(); }; cand.onerror = () => { clearTimeout(t); rej(new Error('land cover image failed to load')); }; cand.src = url; });
+                return cand;
+            } catch (err) { if (a === attempts - 1) throw err; }
+        }
+    };
+    if (!nlcdFallback) {
+        try {
+            const img = await load('https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
+                service: 'WMS', version: '1.1.1', request: 'GetMap', layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
+                bbox, width: W, height: H, format: 'image/png', transparent: 'true',
+            }), 2);
+            lastLandCover = LC_SOURCES.nlcd;
+            return { img, source: LC_SOURCES.nlcd };
+        } catch (err) { reportNlcdDown(); }
+    }
+    const img = await load(ESRI_LC_URL + '?' + new URLSearchParams({
+        bbox, bboxSR: '4326', imageSR: '4326', size: `${W},${H}`, format: 'png', transparent: 'true',
+        interpolation: 'RSP_NearestNeighbor', time: String(Date.UTC(ESRI_LC_YEAR, 6, 1)), f: 'image',
+    }), 2);
+    lastLandCover = LC_SOURCES.esri;
+    return { img, source: LC_SOURCES.esri };
+}
+nlcdLayer.getSource().on('tileloaderror', () => {
+    // A few failed tiles are normal; several in a row means the server is down.
+    if (++nlcdErrors >= 4 && document.getElementById('nlcd-toggle').checked) reportNlcdDown();
+});
+nlcdLayer.getSource().on('tileloadend', () => { nlcdErrors = 0; });
+
 // Land cover classes: the MRLC server ignores client styling (SLD), so tiles are recoloured in the browser.
 // The WMS returns the official NLCD palette, so any pixel that isn't one of the chosen classes' colours is made
 // transparent. The server sends CORS headers, so pixels are readable.
@@ -267,11 +372,10 @@ document.getElementById('farms-opacity').addEventListener('input', (event) => {
 });
 document.getElementById('nlcd-opacity').addEventListener('input', (event) => {
     nlcdLayer.setOpacity(event.target.value / 100);
+    esriLandCoverLayer.setOpacity(event.target.value / 100);
     document.getElementById('nlcd-opacity-value').textContent = event.target.value;
 });
-document.getElementById('nlcd-toggle').addEventListener('change', (event) => {
-    nlcdLayer.setVisible(event.target.checked);
-});
+document.getElementById('nlcd-toggle').addEventListener('change', syncLandCoverLayers);
 
 
 // ---- Farm boundaries (FlatGeobuf, behind login) ------------------------------
@@ -740,15 +844,8 @@ async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
         const degLat = 30 / 111320, degLon = degLat / Math.cos(midLat * Math.PI / 180);
         const W = Math.min(1024, Math.ceil((maxLon - minLon) / degLon));
         const H = Math.min(1024, Math.ceil((maxLat - minLat) / degLat));
-        const url = 'https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
-            service: 'WMS', version: '1.1.1', request: 'GetMap',
-            layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
-            bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H,
-            format: 'image/png', transparent: 'true',
-        });
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('NLCD image failed to load')); img.src = url; });
+        const { img, source: lcSource } = await loadLandCoverImage(minLon, minLat, maxLon, maxLat, W, H);
+        const forestRgb = forestRgbFor(lcSource);
         if (requestId !== forestRequestId) return;
         const canvas = document.createElement('canvas');
         canvas.width = W; canvas.height = H;
@@ -769,7 +866,7 @@ async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
                 if (c < 0 || r < 0 || c >= nCols || r >= nRows) continue;
                 const cell = r * nCols + c;
                 total[cell]++;
-                for (const [fr, fg, fb] of NLCD_FOREST_RGB) {
+                for (const [fr, fg, fb] of forestRgb) {
                     if (Math.abs(px[k] - fr) < 3 && Math.abs(px[k + 1] - fg) < 3 && Math.abs(px[k + 2] - fb) < 3) { forest[cell]++; break; }
                 }
             }
@@ -784,6 +881,7 @@ async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
                 const ring = [[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]].map((p) => toUtm.inverse(p));
                 const feat = new Feature(new Polygon([ring]));
                 feat.set('forest', forest[cell] / total[cell]);
+                feat.set('landcover', `${lcSource.name} ${lcSource.year}`);
                 features.push(feat);
             }
         }
@@ -887,22 +985,8 @@ async function forestFractionsForCells(cells, stillWanted = () => true) {
     const degLat = 30 / 111320, degLon = degLat / Math.cos(midLat * Math.PI / 180);
     const W = Math.min(1024, Math.ceil((maxLon - minLon) / degLon));
     const H = Math.min(1024, Math.ceil((maxLat - minLat) / degLat));
-    const url = 'https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
-        service: 'WMS', version: '1.1.1', request: 'GetMap',
-        layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
-        bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H,
-        format: 'image/png', transparent: 'true',
-    });
-    let img = null;
-    for (let attempt = 0; attempt < 3 && !img; attempt++) {
-        if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt)); // the MRLC server sometimes returns 500s
-        const candidate = new Image();
-        candidate.crossOrigin = 'anonymous';
-        try {
-            await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('NLCD image timed out')), 30000); candidate.onload = () => { clearTimeout(t); resolve(); }; candidate.onerror = () => { clearTimeout(t); reject(new Error('NLCD image failed to load')); }; candidate.src = url; });
-            img = candidate;
-        } catch (err) { if (attempt === 2) throw err; }
-    }
+    const { img, source: lcSource } = await loadLandCoverImage(minLon, minLat, maxLon, maxLat, W, H);
+    const forestRgb = forestRgbFor(lcSource);
     if (!stillWanted()) return null;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
@@ -910,7 +994,7 @@ async function forestFractionsForCells(cells, stillWanted = () => true) {
     ctx.drawImage(img, 0, 0);
     const px = ctx.getImageData(0, 0, W, H).data;
     const sx = W / (maxLon - minLon), sy = H / (maxLat - minLat);
-    return cells.map((ring) => {
+    const result = cells.map((ring) => {
         const pr = ring.map(([lon, lat]) => [(lon - minLon) * sx, (maxLat - lat) * sy]);
         const path = new Path2D();
         pr.forEach(([x, y], i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)));
@@ -924,13 +1008,15 @@ async function forestFractionsForCells(cells, stillWanted = () => true) {
                 const k = (j * W + i) * 4;
                 if (px[k + 3] === 0) continue; // no data
                 total++;
-                for (const [fr, fg, fb] of NLCD_FOREST_RGB) {
+                for (const [fr, fg, fb] of forestRgb) {
                     if (Math.abs(px[k] - fr) < 3 && Math.abs(px[k + 1] - fg) < 3 && Math.abs(px[k + 2] - fb) < 3) { forest++; break; }
                 }
             }
         }
         return total ? forest / total : null;
     });
+    result.source = lcSource; // which land cover data these shares came from
+    return result;
 }
 
 async function computeForestCoverCells(cells, requestId) {
@@ -941,6 +1027,7 @@ async function computeForestCoverCells(cells, requestId) {
         if (fractions[i] === null) return;
         const feat = new Feature(new Polygon([ring]));
         feat.set('forest', fractions[i]);
+        feat.set('landcover', `${fractions.source.name} ${fractions.source.year}`);
         features.push(feat);
     });
     forestCellSource.clear();
@@ -2979,20 +3066,8 @@ async function loadCellLandCover(ring) {
     for (const [lon, lat] of ring) { minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon); minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); }
     const degLat = 30 / 111320, degLon = degLat / Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
     const W = Math.min(1024, Math.ceil((maxLon - minLon) / degLon)), H = Math.min(1024, Math.ceil((maxLat - minLat) / degLat));
-    const url = 'https://www.mrlc.gov/geoserver/mrlc_display/wms?' + new URLSearchParams({
-        service: 'WMS', version: '1.1.1', request: 'GetMap', layers: 'Annual_NLCD_LndCov_2024_CU_C1V1-wmstest', styles: '', srs: 'EPSG:4326',
-        bbox: [minLon, minLat, maxLon, maxLat].join(','), width: W, height: H, format: 'image/png', transparent: 'true',
-    });
-    let img = null;
-    for (let attempt = 0; attempt < 3 && !img; attempt++) {
-        if (attempt) await new Promise((res) => setTimeout(res, 1500 * attempt));
-        const cand = new Image();
-        cand.crossOrigin = 'anonymous';
-        try {
-            await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('NLCD image timed out')), 30000); cand.onload = () => { clearTimeout(t); res(); }; cand.onerror = () => { clearTimeout(t); rej(new Error('NLCD image failed to load')); }; cand.src = url; });
-            img = cand;
-        } catch (err) { if (attempt === 2) throw err; }
-    }
+    const { img, source: lcSource } = await loadLandCoverImage(minLon, minLat, maxLon, maxLat, W, H);
+    const palette = lcSource.key === 'esri' ? ESRI_PALETTE.map(([kind, rgb]) => [0, kind, rgb]) : NLCD_PALETTE;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -3008,14 +3083,14 @@ async function loadCellLandCover(ring) {
             const k = (j * W + i) * 4;
             if (px[k + 3] === 0) continue; // no data
             let best = null, bd = 1e9;
-            for (const [, kind, [pr, pg, pb]] of NLCD_PALETTE) {
+            for (const [, kind, [pr, pg, pb]] of palette) {
                 const d = Math.abs(px[k] - pr) + Math.abs(px[k + 1] - pg) + Math.abs(px[k + 2] - pb);
                 if (d < bd) { bd = d; best = kind; }
             }
             if (bd <= 24) classes[j * W + i] = kindToClass[best];
         }
     }
-    return { classes, W, H, bbox: [minLon, minLat, maxLon, maxLat] };
+    return { classes, W, H, bbox: [minLon, minLat, maxLon, maxLat], landCover: { source: lcSource.name, year: lcSource.year } };
 }
 
 // Hectares per class, with wetlands counted as excluded or plantable depending on the toggle.
@@ -3675,7 +3750,7 @@ function exportDesignGeoJSON({ cover, treeHa, lostPct, target }) {
     }
     const cell = cellState.summary && cellState.summary.cell;
     const gj = { type: 'FeatureCollection', features: [
-        { type: 'Feature', properties: { kind: 'trees', cell: cell && cell.id || null, tree_ha: treeHa, forest_cover_pct: cover, target_pct: Math.round(target), plantable_yield_given_up_pct: lostPct, pixel_m: 30 }, geometry: { type: 'MultiPolygon', coordinates: polys } },
+        { type: 'Feature', properties: { kind: 'trees', cell: cell && cell.id || null, tree_ha: treeHa, forest_cover_pct: cover, target_pct: Math.round(target), plantable_yield_given_up_pct: lostPct, pixel_m: 30, land_cover_source: d.landCover && d.landCover.source, land_cover_year: d.landCover && d.landCover.year }, geometry: { type: 'MultiPolygon', coordinates: polys } },
         { type: 'Feature', properties: { kind: 'cell', cell: cell && cell.id || null }, geometry: { type: 'Polygon', coordinates: [cellState.ring] } },
     ] };
     const a = document.createElement('a');
@@ -4376,7 +4451,7 @@ function drawOptimumChart(cv = ycCanvas) {
         ctx.textAlign = 'right'; ctx.fillText(String(y), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText('Natural vegetation cover (%), NLCD 2024', L + (cssW - L - R) / 2, cssH - 5);
+    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 5);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText('Total production (relative)', 0, 0); ctx.restore();
     // Zones either side of the optimum, in the same colours as the reforestation layer on the map:
@@ -4464,7 +4539,7 @@ function drawPointsChart(cv, pointAlpha) {
         ctx.textAlign = 'right'; ctx.fillText(y.toFixed(decimals), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText('Natural vegetation cover (%), NLCD 2024', L + (cssW - L - R) / 2, cssH - 5);
+    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 5);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText(prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
     ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
