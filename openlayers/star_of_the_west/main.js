@@ -302,8 +302,12 @@ async function loadLandCoverImage(minLon, minLat, maxLon, maxLat, W, H) {
             return { img, source: LC_SOURCES.nlcd };
         } catch (err) { reportNlcdDown(); }
     }
+    // Ask in Web Mercator with a size matching the box's own aspect ratio: with a degrees box and a W x H that doesn't match
+    // it (a degree of longitude is shorter than a degree of latitude), the server pads the box and the image shifts north.
+    const mercY = (lat) => 6378137 * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+    const mx0 = minLon * Math.PI / 180 * 6378137, mx1 = maxLon * Math.PI / 180 * 6378137, my0 = mercY(minLat), my1 = mercY(maxLat);
     const img = await load(ESRI_LC_URL + '?' + new URLSearchParams({
-        bbox, bboxSR: '4326', imageSR: '4326', size: `${W},${H}`, format: 'png', transparent: 'true',
+        bbox: [mx0, my0, mx1, my1].join(','), bboxSR: '3857', imageSR: '3857', size: `${W},${Math.max(1, Math.round(W * (my1 - my0) / (mx1 - mx0)))}`, format: 'png', transparent: 'true',
         interpolation: 'RSP_NearestNeighbor', time: String(Date.UTC(ESRI_LC_YEAR, 6, 1)), f: 'image',
     }), 2);
     lastLandCover = LC_SOURCES.esri;
@@ -948,7 +952,8 @@ async function computeForestCover({ e0, e1, n0, n1, size, toUtm }, requestId) {
         const canvas = document.createElement('canvas');
         canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, W, H);
         const px = ctx.getImageData(0, 0, W, H).data;
 
         const nCols = Math.round((e1 - e0) / size), nRows = Math.round((n1 - n0) / size);
@@ -1089,7 +1094,8 @@ async function forestFractionsForCells(cells, stillWanted = () => true) {
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, W, H); // the Esri image may differ in height (Mercator aspect): stretch it onto the cell's grid
     const px = ctx.getImageData(0, 0, W, H).data;
     const sx = W / (maxLon - minLon), sy = H / (maxLat - minLat);
     const result = cells.map((ring) => {
@@ -3225,7 +3231,8 @@ async function loadCellLandCover(ring) {
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, W, H);
     const px = ctx.getImageData(0, 0, W, H).data;
     const classes = new Uint8Array(W * H);
     let insidePx = 0;
