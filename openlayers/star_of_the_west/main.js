@@ -252,8 +252,7 @@ function syncLandCoverLayers() {
     const on = document.getElementById('nlcd-toggle').checked;
     nlcdLayer.setVisible(on && !nlcdFallback);
     esriLandCoverLayer.setVisible(on && nlcdFallback);
-    const classes = document.querySelector('#lb-nlcd');
-    if (classes) classes.classList.toggle('fallback', nlcdFallback);
+    syncLayersBox();
 }
 let nlcdNoticeShown = false;
 // Called when any NLCD request fails after its retries (display tiles, forest-cover images).
@@ -382,6 +381,54 @@ document.querySelectorAll('.nlcd-class').forEach((b) => b.addEventListener('chan
 document.getElementById('nlcd-all').addEventListener('change', (event) => {
     document.querySelectorAll('.nlcd-class').forEach((b) => { b.checked = event.target.checked; });
     applyNlcdClasses();
+});
+// The same class filter for the Esri fallback: its tiles use a fixed palette too, so unticked classes are made transparent.
+const ESRI_CLASSES = [
+    ['Water', [26, 91, 171]], ['Trees', [53, 130, 33]], ['Flooded vegetation', [135, 209, 158]], ['Crops', [255, 219, 92]],
+    ['Built area', [237, 2, 42]], ['Bare ground', [237, 233, 228]], ['Rangeland', [239, 207, 168]], ['Snow / ice', [242, 250, 255]],
+];
+let esriKeepRgb = ESRI_CLASSES.map((c) => c[1]);
+const esriDefaultTileLoader = esriLandCoverLayer.getSource().getTileLoadFunction();
+function esriFilterTileLoader(imageTile, src) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const px = data.data;
+        for (let i = 0; i < px.length; i += 4) {
+            let keep = false;
+            for (const [r, g, b] of esriKeepRgb) {
+                if (Math.abs(px[i] - r) < 3 && Math.abs(px[i + 1] - g) < 3 && Math.abs(px[i + 2] - b) < 3) { keep = true; break; }
+            }
+            if (!keep) px[i + 3] = 0;
+        }
+        ctx.putImageData(data, 0, 0);
+        imageTile.getImage().src = canvas.toDataURL('image/png');
+    };
+    img.onerror = () => imageTile.setState(3);
+    img.src = src;
+}
+document.getElementById('lb-esri').innerHTML = '<label class="lb-row"><input type="checkbox" id="esri-all" checked> All classes</label>' +
+    ESRI_CLASSES.map(([name, [r, g, b]], i) => `<label class="lb-row lb-class"><input type="checkbox" class="esri-class" data-i="${i}" checked><span class="lb-sw" style="background:rgb(${r}, ${g}, ${b})"></span>${name}</label>`).join('');
+function applyEsriClasses() {
+    const boxes = [...document.querySelectorAll('.esri-class')];
+    const on = boxes.filter((b) => b.checked);
+    const all = document.getElementById('esri-all');
+    all.checked = on.length === boxes.length;
+    all.indeterminate = on.length > 0 && on.length < boxes.length;
+    esriKeepRgb = on.map((b) => ESRI_CLASSES[Number(b.dataset.i)][1]);
+    const source = esriLandCoverLayer.getSource();
+    source.setTileLoadFunction(on.length === boxes.length ? esriDefaultTileLoader : esriFilterTileLoader);
+    source.refresh();
+}
+document.querySelectorAll('.esri-class').forEach((b) => b.addEventListener('change', applyEsriClasses));
+document.getElementById('esri-all').addEventListener('change', (event) => {
+    document.querySelectorAll('.esri-class').forEach((b) => { b.checked = event.target.checked; });
+    applyEsriClasses();
 });
 document.getElementById('farms-opacity').addEventListener('input', (event) => {
     farmLayer.setOpacity(event.target.value / 100);
@@ -5398,7 +5445,9 @@ document.getElementById('agent-form').addEventListener('submit', (event) => {
 // controls only while the land cover layer is on.
 function syncLayersBox() {
     document.getElementById('lb-crop').hidden = !document.getElementById('farms-toggle').checked;
-    document.getElementById('lb-nlcd').hidden = !document.getElementById('nlcd-toggle').checked;
+    const lcOn = document.getElementById('nlcd-toggle').checked;
+    document.getElementById('lb-nlcd').hidden = !lcOn || nlcdFallback;
+    document.getElementById('lb-esri').hidden = !lcOn || !nlcdFallback;
 }
 ['farms-toggle', 'nlcd-toggle'].forEach((id) => document.getElementById(id).addEventListener('change', syncLayersBox));
 syncLayersBox();
