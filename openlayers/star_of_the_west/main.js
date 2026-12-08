@@ -1334,6 +1334,7 @@ function onAuthChangedRefreshFarms() {
     farmSource.clear();
     farmKeys.clear();
     allFarmsPromise = null;
+    everyFarmPromise = null;
     precompute.promise = null; precompute.forest = null;
     document.getElementById('yield-chart-button').disabled = true;
     for (const k of Object.keys(forestByGrid)) delete forestByGrid[k];
@@ -1440,6 +1441,7 @@ async function preloadCubes() {
         console.error('NDVI cube / yield preload failed:', e);
     } finally {
         hideSetupBox();
+        preloading = false;
     }
 }
 
