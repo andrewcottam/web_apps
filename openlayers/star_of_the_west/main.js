@@ -1419,6 +1419,11 @@ function onSignedOut() {
         document.getElementById('grid-selector').classList.remove('open');
         agentState.i = 0; agentState.hist = []; agentState.sites = null; agentState.yieldMetric = null; agentState.note = ''; agentState.busy = false;
         agentState.panelTool = null; agentState.dialogTool = null; agentState.reopenYield = false;
+        // Transparency settings go back to their defaults for the next sign-in (otherwise a base map left fully transparent stays that way).
+        for (const id of ['ndvi-settings-base', 'ndvi-settings-layers', 'ndvi-settings-dim']) {
+            const slider = document.getElementById(id);
+            if (slider && slider.value !== slider.defaultValue) { slider.value = slider.defaultValue; slider.dispatchEvent(new Event('input', { bubbles: true })); }
+        }
         agentShow(0);
     } catch (e) { console.error('Sign-out cleanup failed:', e); }
 }
