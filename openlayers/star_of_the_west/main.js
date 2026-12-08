@@ -1334,7 +1334,7 @@ function onAuthChangedRefreshFarms() {
     farmSource.clear();
     farmKeys.clear();
     allFarmsPromise = null;
-    precompute.promise = null;
+    precompute.promise = null; precompute.forest = null;
     document.getElementById('yield-chart-button').disabled = true;
     for (const k of Object.keys(forestByGrid)) delete forestByGrid[k];
 }
@@ -4406,7 +4406,7 @@ function pointInRing(x, y, ring) {
 // all farm fields are read, their yield proxies computed, then each field's grid-cell
 // forest cover worked out for every grid choice (BLM sections, 1 km, 2 km). The chart
 // itself only reads these results.
-const precompute = { text: '', promise: null };
+const precompute = { text: '', promise: null, forest: null };
 const forestByGrid = {}; // grid size (m) -> { values: Map(farmKey -> forest share | null), failedAreas, lastError, cells }
 
 async function waitForYields() {
@@ -4500,8 +4500,11 @@ function precomputeAll() {
             await waitForYields();
             // Yields are ready: the chart can open now; it shows its progress while forest cover finishes.
             document.getElementById('yield-chart-button').disabled = false;
-            for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
-            precompute.text = '';
+            // Forest cover (slow, external land-cover and survey services) carries on in the background: the
+            // setup dialog must not wait for it, or one stalled request leaves the app stuck on "100%".
+            precompute.forest = (async () => {
+                for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
+            })().catch((e) => console.error('Forest cover precompute failed:', e)).finally(() => { precompute.text = ''; });
         })().catch((e) => { precompute.promise = null; precompute.text = ''; throw e; });
     }
     return precompute.promise;
@@ -4814,6 +4817,7 @@ async function openYieldChart() {
     const ticker = setInterval(() => { if (precompute.text && run === ycState.run) ycNote.textContent = precompute.text; }, 300);
     try {
         await precomputeAll();
+        if (precompute.forest) await precompute.forest; // the background forest-cover reading (progress shows in the note)
         const size = gridSizeMeters || SECTION_M;
         await ensureFarmForest(size); // no-op once precomputed; retries any area that failed
         if (run !== ycState.run) return;
