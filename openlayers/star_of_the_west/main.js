@@ -5339,11 +5339,11 @@ const AGENT_TURNS = [
     {
         id: 'yield', work: 'Choosing the yield method',
         async prepare() {
-            return { html: 'There are two ways to estimate crop yield. The first is to use <b>field sample data</b>. The second is to use <b>satellite data</b>. Which would you like to use?',
-                replies: ['Use satellite data', 'Use field sample data'] };
+            return { html: 'There are two ways to estimate crop yield. The first is to use <b>measured yield data</b>. The second is to use <b>satellite data</b>. Which would you like to use?',
+                replies: ['Use satellite data', 'Use measured yield data'] };
         },
         async apply(reply) {
-            if (reply === 'Use field sample data') agentState.note = 'Uploading field sample data is not built yet, so we will use satellite data.';
+            if (reply === 'Use measured yield data') agentState.note = 'Uploading measured yield data is not built yet, so we will use satellite data.';
         },
     },
     {
