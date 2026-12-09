@@ -128,6 +128,9 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #yield-chart-dialog[hidden] { display: none; }
+    .tool-resize { position: absolute; bottom: 0; width: 18px; height: 18px; z-index: 5; touch-action: none; }
+    #yc-resize { left: 0; cursor: nesw-resize; border-bottom-left-radius: 12px; }
+    #np-resize { right: 0; cursor: nwse-resize; border-bottom-right-radius: 10px; }
     #yield-chart-dialog .info-card { position: relative; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.28); width: 340px; box-sizing: border-box; padding: 0; color: #333; font-size: 13px; }
     #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; display: flex; align-items: center; height: 36.5px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
     #yield-chart-dialog.agent-tool #yield-chart-header { padding-right: 16px; }
@@ -953,7 +956,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-BmtyaGpx.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-B4WY_2xG.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -1063,6 +1066,7 @@
 
   <div id="yield-chart-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="yield-chart-title">
     <div class="info-card">
+      <div id="yc-resize" class="tool-resize"></div>
       <div class="tool-band in" id="yc-tool-band"></div>
       <div id="yield-chart-header">
         <h2 id="yield-chart-title"><span id="yield-chart-crop-name">All crops</span></h2>
@@ -1162,6 +1166,7 @@
   </div>
 
   <div id="ndvi-panel">
+    <div id="np-resize" class="tool-resize"></div>
     <div class="tool-band" id="tool-band"></div>
     <div id="ndvi-panel-header">
       <span id="ndvi-panel-title">NDVI timeseries</span>

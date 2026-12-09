@@ -5206,6 +5206,36 @@ document.getElementById('yield-chart-steps').addEventListener('click', (e) => {
 document.getElementById('yield-chart-close').addEventListener('click', () => { ycDialog.hidden = true; ycState.run++; });
 ycDialog.addEventListener('click', (e) => { if (e.target === ycDialog) { ycDialog.hidden = true; ycState.run++; } });
 window.addEventListener('resize', () => { if (!ycDialog.hidden) drawYieldChart(); });
+// Resize the optimum vegetation cover box by dragging its bottom-left corner (it is anchored top right, so it grows left and down).
+{
+    const handle = document.getElementById('yc-resize'), card = ycDialog.querySelector('.info-card');
+    let drag = null, raf = 0;
+    handle.addEventListener('pointerdown', (e) => {
+        drag = { x: e.clientX, y: e.clientY, w: card.offsetWidth, h: ycCanvas.clientHeight };
+        handle.setPointerCapture(e.pointerId);
+        e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        card.style.width = Math.max(340, Math.min(window.innerWidth - 40, drag.w + (drag.x - e.clientX))) + 'px';
+        ycCanvas.style.height = Math.max(214, Math.min(window.innerHeight - 260, drag.h + (e.clientY - drag.y))) + 'px';
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!ycDialog.hidden) drawYieldChart(); });
+    });
+    const end = () => { drag = null; };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+}
+// The satellite yield assessment and spatial design panel (anchored top left) grows right by dragging its bottom-right corner;
+// the chart and the design content scale with its width.
+{
+    const handle = document.getElementById('np-resize'), panel = document.getElementById('ndvi-panel');
+    let drag = null;
+    handle.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, w: panel.offsetWidth }; handle.setPointerCapture(e.pointerId); e.preventDefault(); });
+    handle.addEventListener('pointermove', (e) => { if (drag) panel.style.width = Math.max(380, Math.min(window.innerWidth - 40, drag.w + (e.clientX - drag.x))) + 'px'; });
+    const end = () => { drag = null; };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+}
 
 // Hovering a farm boundary on the map highlights its point in the chart (when it is open).
 map.on('pointermove', (event) => {
