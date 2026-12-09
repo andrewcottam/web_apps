@@ -53,13 +53,18 @@ const provider = new GoogleAuthProvider();
 // (and it must also be enforced where the data is served, in fgb_proxy).
 const ALLOWED_EMAIL_DOMAIN = 'restor.eco';
 provider.setCustomParameters({ hd: ALLOWED_EMAIL_DOMAIN, prompt: 'select_account' });
-const isAllowedUser = (u) => !!(u && u.email && u.emailVerified !== false && u.email.toLowerCase().endsWith('@' + ALLOWED_EMAIL_DOMAIN));
+// Individual addresses outside that domain that may also sign in (exact match, lower case).
+const ALLOWED_EXTRA_EMAILS = ['thomas.crowther11@gmail.com', 'a.cottam@gmail.com'];
+const isAllowedUser = (u) => {
+    const email = u && u.email ? u.email.toLowerCase() : '';
+    return !!email && u.emailVerified !== false && (email.endsWith('@' + ALLOWED_EMAIL_DOMAIN) || ALLOWED_EXTRA_EMAILS.includes(email));
+};
 function rejectUser(user) {
     console.info('[auth] rejecting', user && user.email);
     const who = user && user.email ? user.email : 'that account';
     console.warn('Sign-in rejected:', user && user.email, 'verified:', user && user.emailVerified);
     signOut(auth).catch(() => {});
-    showDataNotice(`Sign-in is limited to <b>@${ALLOWED_EMAIL_DOMAIN}</b> accounts, and <b>${escapeHtml(who)}</b> is not one. Please sign in with your ${ALLOWED_EMAIL_DOMAIN} address.`);
+    showDataNotice(`Sign-in is limited to <b>@${ALLOWED_EMAIL_DOMAIN}</b> accounts and approved addresses, and <b>${escapeHtml(who)}</b> is not one. Please sign in with your ${ALLOWED_EMAIL_DOMAIN} address.`);
 }
 
 // Fixed zarr stores this app samples — two independently-generated per-site
