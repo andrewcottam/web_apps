@@ -118,7 +118,7 @@ const SELECTED_OUTLINE_THIN = [new Style({ stroke: new Stroke({ color: '#ffffff'
 const SELECTED_FILL = new Style({ fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }) });
 // How much more transparent the NDVI image is outside the selected field (0-1); set by the
 // "Dim outside farm" slider. Applied inside the NDVI layer; the spatial design also uses it to dim the map outside the grid cell.
-let outsideDim = 0.1;
+let outsideDim = 0.25;
 // Selected field's rings in the cube's CRS, for cutting the dim out of the NDVI canvas.
 function fieldRingsInCrs(feature, crs) {
     if (!feature) return null;
@@ -614,11 +614,112 @@ map.addLayer(farmLayer);
 // per-date values across the whole time series, i.e. the highest point on the chart,
 // with the year it occurs in. Computed on click (which loads the cube); once the cube
 // is loaded, all other loaded fields are computed in the background.
+// The three measures the satellite yield assessment offers as the proxy for yield. All are worked out for every field at
+// once (see yieldStats); the picker in the assessment's panel chooses which one the app uses.
+const YIELD_METRIC_DEFS = [
+    { key: 'peak', label: 'Peak NDVI', chip: 'peak NDVI', how: 'the peak NDVI of each farm, the highest value across its cloud-free satellite scenes', tip: 'The highest NDVI on the chart across all years, and the year it occurs' },
+    { key: 'avgpeak', label: 'Avg annual peak', chip: 'average annual peak', how: 'the average annual peak NDVI of each farm, the highest value in each year\u2019s cloud-free scenes, averaged over the years', tip: 'Each year’s highest NDVI, averaged over the years' },
+    { key: 'area', label: 'Avg annual area', chip: 'average annual area', how: 'the average annual area under the NDVI curve of each farm: for each year, the area between the curve and straight lines joining the year\u2019s seasonal minima, averaged over the years', tip: 'For each year, the area between the NDVI curve and straight lines joining the year’s seasonal minima (in NDVI-days), averaged over the years' },
+];
+let yieldMetricKey = 'peak';
+const yieldMetricDef = () => YIELD_METRIC_DEFS.find((m) => m.key === yieldMetricKey) || YIELD_METRIC_DEFS[0];
+const DAY_MS = 86400000;
+// Area under one year's NDVI curve, above the straight line through the season's two minima (the lowest point before the
+// peak and the lowest after it), in NDVI-days. pts = [[days, ndvi], ...] in time order. A year with too few scenes, or whose
+// peak is its first or last scene, gives no area.
+function seasonGeom(pts) {
+    const n = pts.length;
+    if (n < 3) return null;
+    // The seasonal minima: local minima of the year (the first and last points count if lower than their one neighbour) that
+    // stand out, i.e. the curve climbs at least 15% of the year's range on each side (so wobbles near the peak don't count).
+    let lo = Infinity, hi = -Infinity;
+    for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+    const need = 0.15 * (hi - lo);
+    const mins = [];
+    for (let i = 0; i < n; i++) {
+        if (!((i === 0 || pts[i][1] < pts[i - 1][1]) && (i === n - 1 || pts[i][1] <= pts[i + 1][1]))) continue;
+        // How high the curve climbs on each side before dropping below this point; a side with nothing lower out to the end of
+        // the year is open (the low point of the season), so a flat winter stretch still counts.
+        let left = -Infinity, right = -Infinity, j = i - 1, k = i + 1;
+        for (; j >= 0 && pts[j][1] >= pts[i][1]; j--) left = Math.max(left, pts[j][1]);
+        for (; k < n && pts[k][1] >= pts[i][1]; k++) right = Math.max(right, pts[k][1]);
+        if (j < 0) left = Infinity;
+        if (k >= n) right = Infinity;
+        if (Math.min(left, right) - pts[i][1] >= need) mins.push(i);
+    }
+    if (mins.length < 2) return null;
+    // Straight lines join consecutive minima; the area is what lies above them, one region per pair of minima. Between two
+    // minima the line follows the lowest points (their lower convex hull), so it never rises above the curve in between.
+    const segs = [];
+    let area = 0;
+    for (let k = 0; k + 1 < mins.length; k++) {
+        const ia = mins[k], ib = mins[k + 1];
+        const hull = [];
+        for (let i = ia; i <= ib; i++) {
+            while (hull.length >= 2) {
+                const p = pts[hull[hull.length - 2]], q = pts[hull[hull.length - 1]], r = pts[i];
+                if ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) <= 0) hull.pop(); else break;
+            }
+            hull.push(i);
+        }
+        const base = (t) => {
+            for (let h = 0; h + 1 < hull.length; h++) {
+                const [t0, v0] = pts[hull[h]], [t1, v1] = pts[hull[h + 1]];
+                if (t <= t1 || h + 2 === hull.length) return t1 > t0 ? v0 + ((v1 - v0) / (t1 - t0)) * (t - t0) : Math.min(v0, v1);
+            }
+            return pts[ia][1];
+        };
+        let a2 = 0;
+        for (let i = ia + 1; i <= ib; i++) {
+            const h0 = Math.max(0, pts[i - 1][1] - base(pts[i - 1][0])), h1 = Math.max(0, pts[i][1] - base(pts[i][0]));
+            a2 += ((h0 + h1) / 2) * (pts[i][0] - pts[i - 1][0]);
+        }
+        segs.push({ ia, ib, hull, area: a2 });
+        area += a2;
+    }
+    return { area, mins, segs };
+}
+function seasonArea(pts) { const g = seasonGeom(pts); return g ? g.area : null; }
+// All three metrics for one NDVI series: obs = [{ t: ms, v }] in time order.
+function yieldStats(obs) {
+    const byYear = {};
+    for (const o of obs) {
+        if (!Number.isFinite(o.v)) continue;
+        const y = new Date(o.t).getUTCFullYear();
+        (byYear[y] ||= []).push([o.t / DAY_MS, o.v]);
+    }
+    let peak = null, peakYear = null, sumPeak = 0, nPeak = 0, sumArea = 0, nArea = 0;
+    for (const [ys, pts] of Object.entries(byYear)) {
+        const y = Number(ys);
+        let p = -Infinity;
+        for (const q of pts) if (q[1] > p) p = q[1];
+        if (peak === null || p > peak) { peak = p; peakYear = y; }
+        sumPeak += p; nPeak++;
+        const a = seasonArea(pts);
+        if (a !== null) { sumArea += a; nArea++; }
+    }
+    if (peak === null) return null;
+    return { peak, peakYear, avgPeak: sumPeak / nPeak, nYears: nPeak, area: nArea ? sumArea / nArea : null, nAreaYears: nArea };
+}
+// Puts the chosen metric's value on a field (yieldValue, with a short note beside it: the year, the number of years or the unit).
+function applyYieldMetric(f) {
+    const st = f.get('yieldStats');
+    if (st === undefined) return; // not computed yet
+    let v = null, note = '';
+    if (st) {
+        if (yieldMetricKey === 'peak') { v = st.peak; note = String(st.peakYear); }
+        else if (yieldMetricKey === 'avgpeak') { v = st.avgPeak; note = `${st.nYears} yr${st.nYears === 1 ? '' : 's'}`; }
+        else { v = st.area; note = 'NDVI-days'; }
+    }
+    f.set('yieldValue', Number.isFinite(v) ? v : null);
+    f.set('yieldYear', note);
+}
 const YIELD_RAMP = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#91cf60', '#1a9850'];
 // Colour stretch: from the lowest peak NDVI among the loaded fields to just above the
 // highest, recomputed as fields are computed (see updateYieldDomain).
 const YIELD_DOMAIN = [0.6, 0.95];
 const yieldState = { on: false, cubeReady: false };
+const yieldScale = { lo: 0, hi: 1 }; // lowest and highest value of the chosen metric among the fields (to scale the area metric to t/ha)
 
 const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
@@ -637,6 +738,7 @@ function updateYieldDomain() {
         if (v > hi) hi = v;
     }
     if (!(hi > lo)) return;
+    yieldScale.lo = lo; yieldScale.hi = hi;
     YIELD_DOMAIN[0] = lo;
     YIELD_DOMAIN[1] = hi + 0.03 * (hi - lo); // a little headroom so the top field isn't off the scale
 }
@@ -673,12 +775,8 @@ function computeFieldYield(ndviData, geometry) {
     if (ndviData.crs !== 'EPSG:4326') polygon.transform('EPSG:4326', ndviData.crs);
     const observations = computeObservations(ndviData, polygon);
     // outside = no cube pixel centres under the farm; otherwise pixels exist but every scene was cloudy / masked.
-    if (observations.length === 0) return { value: null, year: null, outside: computeObservations.lastPixels === 0 };
-    let value = null, year = null;
-    for (const o of observations) {
-        if (Number.isFinite(o.ndvi) && (value === null || o.ndvi > value)) { value = o.ndvi; year = o.date.getUTCFullYear(); }
-    }
-    return { value, year };
+    if (observations.length === 0) return { stats: null, outside: computeObservations.lastPixels === 0 };
+    return { stats: yieldStats(observations.map((o) => ({ t: o.date.getTime(), v: o.ndvi }))) };
 }
 
 const HA_PER_ACRE = 0.40468564224;
@@ -689,9 +787,9 @@ function fieldAreaHa(feature) {
 }
 
 function storeFieldYield(feature, result) {
-    feature.set('yieldValue', result ? result.value : null);
-    feature.set('yieldYear', result ? result.year : null);
+    feature.set('yieldStats', result ? result.stats : null);
     feature.set('yieldOutside', !!(result && result.outside));
+    applyYieldMetric(feature);
 }
 
 // Site details (farm name as the panel title, then crop, area and yield proxy) live at
@@ -712,17 +810,48 @@ function updateYieldReadout(feature) {
     const crop = feature.get('CROP');
     items.push(item('Crop', crop ? `<b>${escapeHtml(String(crop))}</b>` : '\u2013', { cls: 'crop', tip: crop ? escapeHtml(String(crop)) : '' }));
     const v = feature.get('yieldValue');
+    const def = yieldMetricDef();
+    // The label is the metric's name and doubles as the picker for which metric stands in for yield.
+    const yItem = (valueHtml) => `<div class="info-item"><span class="info-label yp-item"><span class="yp-tip"><b>Yield proxy</b>${escapeHtml(def.tip)}.</span><button type="button" class="yp-pick" aria-haspopup="menu">${def.label} &#9662;</button></span><span class="info-value">${valueHtml}</span></div>`;
     if (v === undefined) {
-        items.push(item('Yield proxy', 'Computing\u2026'));
+        items.push(yItem('Computing\u2026'));
     } else if (v === null) {
-        items.push(item('Yield proxy', feature.get('yieldOutside') ? 'Outside data cube' : 'No clear scenes'));
+        items.push(yItem(feature.get('yieldOutside') ? 'Outside data cube' : 'No clear scenes'));
     } else {
         const chip = `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span>`;
-        items.push(item('Yield proxy', `${chip}<b>${v.toFixed(3)}</b><span class="info-year">${feature.get('yieldYear')}</span>`,
-            { tip: 'Highest NDVI on the chart, and the year it occurs' }));
+        items.push(yItem(`${chip}<b>${yieldMetricKey === 'area' ? Math.round(v) : v.toFixed(3)}</b><span class="info-year">${escapeHtml(String(feature.get('yieldYear') || ''))}</span>`));
     }
     infoEl.innerHTML = items.join('');
 }
+
+// Choosing the metric: recolours the yield layer, refreshes the readout and the charts, and tells the agent.
+function setYieldMetric(key) {
+    if (key === yieldMetricKey || !YIELD_METRIC_DEFS.some((m) => m.key === key)) return;
+    yieldMetricKey = key;
+    for (const f of farmSource.getFeatures()) applyYieldMetric(f);
+    updateYieldDomain();
+    farmLayer.changed();
+    updateYieldReadout(selectedFarmFeature);
+    ycRedrawIfOpen();
+    refreshToolCards();
+}
+const ypMenu = document.createElement('div');
+ypMenu.id = 'yp-menu';
+ypMenu.hidden = true;
+document.body.appendChild(ypMenu);
+document.getElementById('ndvi-site-info').addEventListener('click', (e) => {
+    const b = e.target.closest('.yp-pick');
+    if (!b) return;
+    if (!ypMenu.hidden) { ypMenu.hidden = true; return; }
+    ypMenu.innerHTML = YIELD_METRIC_DEFS.map((m) => `<button type="button" data-k="${m.key}" class="${m.key === yieldMetricKey ? 'on' : ''}" title="${escapeHtml(m.tip)}">${m.label}</button>`).join('');
+    const r = b.getBoundingClientRect();
+    ypMenu.hidden = false;
+    ypMenu.style.top = `${r.bottom + 4}px`;
+    ypMenu.style.left = `${Math.max(8, r.left)}px`;
+});
+ypMenu.addEventListener('click', (e) => { const m = e.target.closest('button'); if (m) { ypMenu.hidden = true; setYieldMetric(m.dataset.k); } });
+document.addEventListener('pointerdown', (e) => { if (!ypMenu.hidden && !ypMenu.contains(e.target) && !e.target.closest('.yp-pick')) ypMenu.hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') ypMenu.hidden = true; });
 
 let yieldQueueRunning = false;
 function setYieldNote(text) {
@@ -1340,7 +1469,7 @@ document.querySelector('#grid-slider .gs-labels button[data-i="0"]').classList.a
 // Basemap — MapTiler's satellite imagery style, same API key already used by the
 // other openlayers apps in this repo.
 const styleJson = 'https://api.maptiler.com/maps/satellite/style.json?key=67VOA297U9cciigsJVvm';
-let basemapOpacity = 1;
+let basemapOpacity = 0.85;
 // Every layer below the overlays' z-index is basemap: the transparency slider in the settings fades them all.
 function applyBasemapOpacity() {
     map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOpacity); });
@@ -1437,7 +1566,7 @@ function updateLoginButton() {
     const btn = document.getElementById('login-button');
     if (current_user) {
         btn.innerHTML = current_user.photoURL ? `<img src="${current_user.photoURL}" alt="" referrerpolicy="no-referrer">` : DEFAULT_LOGIN_ICON;
-        btn.title = `Signed in as ${current_user.email || current_user.displayName || ''} — click to sign out`;
+        btn.title = `Signed in as ${current_user.email || current_user.displayName || ''} — click for your account`;
     } else {
         btn.innerHTML = DEFAULT_LOGIN_ICON;
         btn.title = 'Sign in with Google';
@@ -1505,12 +1634,7 @@ async function preloadCubes() {
 
 async function loginClicked() {
     console.info('[auth] loginClicked, current_user =', current_user && current_user.email);
-    if (current_user) {
-        await signOut(auth);
-        current_user = null;
-        updateLoginButton();
-        return;
-    }
+    if (current_user) { toggleAccountPanel(); return; } // the avatar opens the account panel; signing out is a button in it
     try {
         const result = await signInWithPopup(auth, provider);
         if (!isAllowedUser(result.user)) { rejectUser(result.user); return; }
@@ -1833,7 +1957,7 @@ function ensureProjectionRegistered(epsgCode) {
 // clearest scene in the cube (so permanent no-data, such as the swath edge, is not
 // counted as cloud). Scenes above the threshold in the settings dialog are left out of
 // the chart, the yield proxy and the date markers.
-const cloudConfig = { maxCloudPct: 50 };
+const cloudConfig = { maxCloudPct: 12 };
 let lastNdviData = null;
 
 function computeSceneCloud(ndvi) {
@@ -2848,9 +2972,65 @@ function setYearHovered(year) {
         el.classList.toggle('year-hover-active', isThisYear);
         el.classList.toggle('year-hover-dimmed', !isThisYear);
     });
+    drawSeasonOverlay(year);
+}
+
+// For the average-annual-area yield proxy: while one year is highlighted, draw the straight line joining that year's two
+// seasonal minima, shade the area between it and the NDVI curve, and label the area (NDVI-days) in the middle.
+function drawSeasonOverlay(year) {
+    document.getElementById('ndvi-season-overlay')?.remove();
+    const svg = document.getElementById('ndvi-chart');
+    if (!svg || yieldMetricKey !== 'area' || !currentAnalysis || chartConfig.valueMode !== 'absolute') return;
+    const all = currentAnalysis.observations.filter((d) => d.date.getUTCFullYear() === year && Number.isFinite(d.ndvi)).sort((x, y) => x.date - y.date);
+    const g = seasonGeom(all.map((d) => [d.date.getTime() / DAY_MS, d.ndvi]));
+    if (!g) return;
+    // The same smoothed curve the chart draws for this year, so the shading sits exactly under it.
+    const { yMin, yMax } = computeYDomain(currentAnalysis.observations, currentYears());
+    const points = pointsForYear(currentAnalysis.observations, year);
+    const plotValues = plotValuesFromEffective(buildYearPlotPoints(points));
+    const pxPoints = points.map(({ d }, k) => ({ x: chartXToPx(dayOfYear(d.date)), y: chartYToPx(plotValues[k], yMin, yMax) }));
+    const curve = monotoneCubicSegments(pxPoints);
+    const idxOf = (o) => points.findIndex(({ d }) => d.date.getTime() === o.date.getTime());
+    const color = yearColor(currentYears().indexOf(year));
+    const f = (v) => v.toFixed(1);
+    let shapes = '', best = null;
+    const baseline = [];
+    g.segs.forEach((sg) => {
+        const pa = idxOf(all[sg.ia]), pb = idxOf(all[sg.ib]);
+        if (pa < 0 || pb <= pa) return;
+        const hullPx = sg.hull.map((i) => idxOf(all[i])).filter((k) => k >= 0).map((k) => pxPoints[k]);
+        hullPx.forEach((p) => { if (!baseline.length || baseline[baseline.length - 1] !== p) baseline.push(p); });
+        const A = pxPoints[pa];
+        shapes += `<path d="M${f(A.x)},${f(A.y)} ${curve.slice(pa, pb).map((c) => `C${f(c.cp1x)},${f(c.cp1y)} ${f(c.cp2x)},${f(c.cp2y)} ${f(c.x2)},${f(c.y2)}`).join(' ')} ${hullPx.slice().reverse().slice(1).map((p) => `L${f(p.x)},${f(p.y)}`).join(' ')} Z" fill="${color}" fill-opacity="0.22"/>`;
+        if (!best || sg.area > best.area) best = { area: sg.area, pa, pb, hullPx };
+    });
+    // The baseline: straight lines through the seasonal minima (and the lowest points between them).
+    shapes += `<polyline points="${baseline.map((p) => `${f(p.x)},${f(p.y)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="4,3"/>`;
+    // One label with the year's total, in the middle of the largest region (above its peak if that region is too thin).
+    if (best) {
+        const A = pxPoints[best.pa], B = pxPoints[best.pb], xm = (A.x + B.x) / 2;
+        let curveY = A.y;
+        for (let k = best.pa + 1; k <= best.pb; k++) {
+            if (xm <= pxPoints[k].x) { const p = pxPoints[k - 1], q = pxPoints[k]; curveY = p.y + (q.y - p.y) * (q.x > p.x ? (xm - p.x) / (q.x - p.x) : 0); break; }
+        }
+        let baseY = A.y;
+        for (let k = 1; k < best.hullPx.length; k++) {
+            const p = best.hullPx[k - 1], q = best.hullPx[k];
+            if (xm <= q.x) { baseY = p.y + (q.y - p.y) * (q.x > p.x ? (xm - p.x) / (q.x - p.x) : 0); break; }
+        }
+        let ly = (curveY + baseY) / 2 + 4;
+        if (baseY - curveY < 16) ly = Math.min(...pxPoints.slice(best.pa, best.pb + 1).map((p) => p.y)) - 6;
+        shapes += `<text x="${f(xm)}" y="${f(ly)}" text-anchor="middle" font-size="11" font-weight="600" fill="#333" stroke="#fff" stroke-width="3" paint-order="stroke">${Math.round(g.area)} NDVI-days</text>`;
+    }
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    el.id = 'ndvi-season-overlay';
+    el.setAttribute('pointer-events', 'none');
+    el.innerHTML = shapes;
+    svg.insertBefore(el, document.getElementById('ndvi-selection-ring'));
 }
 
 function clearYearHover() {
+    document.getElementById('ndvi-season-overlay')?.remove();
     document.querySelectorAll('#ndvi-chart [data-year]').forEach((el) => {
         el.classList.remove('ndvi-series-hovered', 'ndvi-series-dimmed');
     });
@@ -3080,7 +3260,7 @@ function analyzeSelectedField() {
 function applyCloudThreshold() {
     updateCloudCount();
     if (!lastNdviData) return;
-    for (const f of farmSource.getFeatures()) f.set('yieldValue', undefined);
+    for (const f of farmSource.getFeatures()) { f.set('yieldValue', undefined); f.set('yieldStats', undefined); }
     analyzeSelectedField();
     computeYieldForLoadedFields(selectedFarmFeature).catch((e) => console.error('Yield computation failed:', e));
 }
@@ -3481,14 +3661,22 @@ async function computeDesignYield(d) {
     const clearT = [];
     for (let t = 0; t < nt; t++) if (sceneIsClear(cube, t)) clearT.push(t);
     const cache = new Float32Array(nx * ny).fill(-2); // -2 = not computed yet, NaN = no data
-    const peaks = new Float32Array(years.length);
+    const dayOf = dates.map((t) => t.getTime() / DAY_MS);
+    // The chosen yield metric for one cube pixel: the highest NDVI, the mean of each year's peak, or the mean seasonal area.
     const cubeMean = (idx) => {
         if (cache[idx] !== -2) return cache[idx];
-        peaks.fill(-Infinity);
-        for (const t of clearT) { const v = data[t * ny * nx + idx]; if (v > peaks[yi[t]]) peaks[yi[t]] = v; }
-        let sum = 0, cnt = 0;
-        for (const p of peaks) if (p > -Infinity) { sum += p; cnt++; }
-        return (cache[idx] = cnt ? sum / cnt : NaN);
+        const pts = years.map(() => []);
+        for (const t of clearT) { const v = data[t * ny * nx + idx]; if (v === v) pts[yi[t]].push([dayOf[t], v]); }
+        let best = -Infinity, sum = 0, cnt = 0;
+        for (const p of pts) {
+            if (!p.length) continue;
+            let v;
+            if (yieldMetricKey === 'area') { v = seasonArea(p); if (v === null) continue; }
+            else { v = -Infinity; for (const q of p) if (q[1] > v) v = q[1]; }
+            if (v > best) best = v;
+            sum += v; cnt++;
+        }
+        return (cache[idx] = !cnt ? NaN : yieldMetricKey === 'peak' ? best : sum / cnt);
     };
     const [minLon, minLat, maxLon, maxLat] = d.bbox;
     const raw = new Float32Array(d.W * d.H).fill(NaN);
@@ -3750,7 +3938,7 @@ function renderDesignPanel(message) {
         + row('excluded', rgb(DESIGN_COLOURS.unsuitable), 'Unsuitable', excludedHa, 'Land that cannot be reforested: open water, developed land (buildings, roads, urban areas) and wetlands (NLCD classes 11, 12, 21, 22, 23, 24, 90, 95)')
         + '</div></div>'
         // Reserved message line: empty normally, so the layout never jumps when the design runs short of land.
-        + (needHa > ia.P ? `<div class="cd-verdict bad cd-short">Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available</div>` : '') + (designStrip('A summary of the situation as it is now', [['Hatched area', `<p><b>What it is</b> The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the forest cover target.</p><p><b>Target</b> ${Math.round(target)}% forest cover, the optimum set in the natural vegetation cover optimizer.</p>`]]));
+        + (needHa > ia.P ? `<div class="cd-verdict bad cd-short">Not enough plantable land: ${fmtHa(needHa)} ha needed, ${fmtHa(ia.P)} ha available</div>` : '') + (designStrip(`Go through the spatial design steps and click <span style="display:inline-flex;vertical-align:-3px">${RETURN_ICON}</span>`, [['Hatched area', `<p><b>What it is</b> The hatched part of the plantable land is the area that would need to be planted (${fmtHa(Math.min(needHa, ia.P))} ha) to reach the forest cover target.</p><p><b>Target</b> ${Math.round(target)}% forest cover, the optimum set in the natural vegetation cover optimizer.</p>`]]));
     el.querySelectorAll('.cd-toggle').forEach((b) => b.addEventListener('click', () => {
         designState.show[b.dataset.layer] = !designState.show[b.dataset.layer];
         renderDesignLayer();
@@ -3912,18 +4100,18 @@ function renderEditPanel(el, head, message) {
     const seg = (attr, val, icon, on, tip) => `<button type="button" class="cd-seg ico${on ? ' on' : ''}" data-${attr}="${val}" title="${tip}" aria-label="${tip}">${ICON[icon]}</button>`;
     // Cost of planting, and benefit as the gain in production when forest cover moves from today's level to the final one
     // along the production curve of the optimizer (relative production; applied to the cropland's current yield).
-    const cost = treeHa * TREE_COST_PER_HA;
+    const cost = treeHa * CONSTANTS.plantingCost;
     const cover0 = (ia.F / ia.T) * 100;
     const gainPct = (idealProduction(cover) - idealProduction(cover0)) / idealProduction(cover0) * 100;
     const gainT = prodAll * gainPct / 100;
     const sgn = (v) => (v >= 0 ? '+' : '\u2212');
-    const benefit = gainT * CROP_PRICE_PER_T;
+    const benefit = gainT * CONSTANTS.cropPrice;
     const costBenefit = `<span class="cd-cbi"><span class="cd-cbl">Cost</span><b>${fmtMoney(cost)}</b><span class="cd-cbs">(${fmtHa(treeHa)} ha)</span></span><span class="cd-cbi"><span class="cd-cbl">Benefit</span><b>${fmtMoney(benefit)} a year</b><span class="cd-cbs">(${sgn(gainT)}${fmtHa(Math.abs(gainT))} t)</span></span>`;
-    const tools = `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'add', ed.mode === 'add', 'Add trees')}${seg('mode', 'remove', 'remove', ed.mode === 'remove', 'Remove trees')}<span class="cd-tools-gap"></span>${seg('brush', '0', 0, ed.brush === 0, 'Small brush')}${seg('brush', '1', 1, ed.brush === 1, 'Medium brush')}${seg('brush', '2', 2, ed.brush === 2, 'Large brush')}<span class="cd-tools-gap"></span>${seg('reset', '1', 'reset', false, 'Rub out my edits: back to the reforestation and shelter belts plan')}<span class="cd-tools-gap"></span>${seg('export', '1', 'export', false, 'Export the design as GeoJSON')}</div>`;
-    const help = `<p><b>Cost</b> About $${TREE_COST_PER_HA.toLocaleString('en-US')} per hectare for deciduous seedlings, planting and early care, times the hectares of trees. This is an assumed figure, to be replaced with local costs.</p>`
-        + `<p><b>Benefit</b> The gain in production as the cell's forest cover moves from ${Math.round(cover0)}% to ${cover}% along the production curve of the optimizer, applied to the cell's current cropland yield (shown in brackets in tonnes) and valued at an assumed $${CROP_PRICE_PER_T} per tonne.</p>`
+    const tools = `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'add', ed.mode === 'add', 'Add trees')}${seg('mode', 'remove', 'remove', ed.mode === 'remove', 'Remove trees')}<span class="cd-tools-gap"></span>${seg('brush', '0', 0, ed.brush === 0, 'Small brush')}${seg('brush', '1', 1, ed.brush === 1, 'Medium brush')}${seg('brush', '2', 2, ed.brush === 2, 'Large brush')}<span class="cd-tools-gap"></span>${seg('reset', '1', 'reset', false, 'Rub out my edits: back to the reforestation and shelter belts plan')}</div>`;
+    const help = `<p><b>Cost</b> About $${CONSTANTS.plantingCost.toLocaleString('en-US')} per hectare for seedlings, planting and early care, times the hectares of trees. This is an assumed figure; change it under Assumptions in your account.</p>`
+        + `<p><b>Benefit</b> The gain in production as the cell's forest cover moves from ${Math.round(cover0)}% to ${cover}% along the production curve of the optimizer, applied to the cell's current cropland yield (shown in brackets in tonnes) and valued at an assumed $${CONSTANTS.cropPrice} per tonne.</p>`
         + `<p><b>Co-benefits</b> Vegetation on agricultural land also reduces erosion, improves water retention, supports pollination services and adds biodiversity. These are not counted in the figure.</p>`
-        + `<p><b>Editing</b> Use the plus and minus buttons and the brush sizes to paint on the map, the rubber to reset and the download button to export GeoJSON.</p>`;
+        + `<p><b>Editing</b> Use the plus and minus buttons and the brush sizes to paint on the map, and the rubber to reset.</p>`;
     el.innerHTML = head
         + `<div class="cd-main"><svg class="cd-pie" viewBox="0 0 88 88" role="img" aria-label="Forest, trees, plantable land left and unsuitable land">${pie}</svg><div class="cd-table">`
         + row('forest', rgb(DESIGN_COLOURS.forest), 'Forest', 'Existing forest') + num(ia.F)
@@ -3938,17 +4126,19 @@ function renderEditPanel(el, head, message) {
         renderDesignLayer();
         renderDesignPanel();
     }));
-    const ex = el.querySelector('[data-export]');
-    if (ex) ex.addEventListener('click', () => exportDesignGeoJSON({ cover, treeHa, lostPct, target }));
     el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { ed.mode = b.dataset.mode; renderDesignPanel(); }));
     el.querySelectorAll('[data-brush]').forEach((b) => b.addEventListener('click', () => { ed.brush = Number(b.dataset.brush); renderDesignPanel(); }));
     el.querySelector('[data-reset]').addEventListener('click', () => { ed.trees.set(ed.start); renderDesignLayer(); renderDesignPanel(); });
 }
 
-// Assumed planting cost (deciduous seedlings, planting and early care), US dollars per hectare. Replace with local costs.
-const TREE_COST_PER_HA = 2500;
-// Assumed farm-gate crop price, US dollars per tonne, used to value the extra production. Replace with the real crop price.
-const CROP_PRICE_PER_T = 250;
+// Assumptions used across the app. The defaults are assumptions; the account panel (avatar, top right) lets each user change
+// them, and the changes are kept for that user in every session (see the account section at the end of this file).
+const CONSTANTS = {
+    plantingCost: 2500, // US dollars per hectare: deciduous seedlings, planting and early care
+    cropPrice: 250,     // US dollars per tonne, farm-gate, used to value the extra production
+    ndviLow: 0.6, ndviHigh: 0.95, tLow: 1, tHigh: 5, // yield proxy (peak NDVI) to tonnes per hectare: a straight line between the two points
+    defaultTarget: 60,  // forest cover target (%) the optimum starts from
+};
 function fmtMoney(v) { const a = Math.abs(v), sg = v < 0 ? '\u2212' : ''; return a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${Math.round(a / 1000)}k`; }
 
 function exportDesignGeoJSON({ cover, treeHa, lostPct, target }) {
@@ -4571,12 +4761,13 @@ function precomputeAll() {
     return precompute.promise;
 }
 
-// Indicative conversion of the yield proxy (peak NDVI) to tonnes per hectare: a straight line
-// from NDVI 0.60 = 1 t/ha to NDVI 0.95 = 5 t/ha. Not calibrated; replace with ground data later.
-const TONNES_NDVI_RANGE = [0.6, 0.95];
+// Indicative conversion of the yield proxy (peak NDVI) to tonnes per hectare: a straight line between two points
+// (by default NDVI 0.60 = 1 t/ha to NDVI 0.95 = 5 t/ha). Not calibrated; replace with ground data later.
 function tonnesPerHa(ndvi) {
-    const [a, b] = TONNES_NDVI_RANGE;
-    return 1 + 4 * (ndvi - a) / (b - a);
+    const { ndviLow, ndviHigh, tLow, tHigh } = CONSTANTS;
+    // The area metric is not an NDVI: stretch its range among the fields onto the same NDVI range first.
+    if (yieldMetricKey === 'area' && yieldScale.hi > yieldScale.lo) ndvi = ndviLow + (ndvi - yieldScale.lo) / (yieldScale.hi - yieldScale.lo) * (ndviHigh - ndviLow);
+    return tLow + (tHigh - tLow) * (ndvi - ndviLow) / (ndviHigh - ndviLow);
 }
 
 function yieldForestPoints(size) {
@@ -4618,7 +4809,7 @@ function productionPoints(size) {
     ycState.points = [...groups.values()].map((g) => ({
         forest: g.forest, ndvi: g.sumWV / g.sumW, value: tonnesPerHa(g.sumWV / g.sumW) * 100 * (1 - g.forest),
         name: `Cell ${String(g.gid).slice(-5)}`, id: `${g.features.length} farm${g.features.length === 1 ? '' : 's'}`,
-        feature: g.features[0], features: g.features,
+        feature: g.features[0], features: g.features, ha: g.ha,
     }));
     ycState.skipped = 0; ycState.cells = groups.size;
 }
@@ -4831,7 +5022,7 @@ function drawPointsChart(cv, pointAlpha) {
         `${label} cells`,
         totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
         prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
-        'Yield t/ha is indicative: peak NDVI 0.60 = 1 t/ha, 0.95 = 5 t/ha (not calibrated).',
+        yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
         noYield ? `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)` : '',
         outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
         ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
@@ -5081,7 +5272,7 @@ function agentSummariseSites() {
 // While the agent works on an answer the box keeps the size it had, and the spare space shows a tractor at work.
 // The first-time set-up box shows a tractor driving along a road that lengthens behind it. The agent's work label
 // ("Finding your farms") stays a plain spinner line in the thread.
-const AGENT_TRACTOR = `<div class="ag-road"></div><div class="ag-tractor" aria-hidden="true">
+const AGENT_TRACTOR = `<div class="ag-gulls"><div class="ag-gull" style="left:-32px;top:4px;animation-delay:0s"><svg viewBox="0 0 10 4" width="9" height="4" fill="none" stroke="#b0b0b0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M0.5 3 Q2.5 0.4 5 3 Q7.5 0.4 9.5 3"/></svg></div><div class="ag-gull" style="left:-43px;top:9px;animation-delay:-0.9s"><svg viewBox="0 0 10 4" width="9" height="4" fill="none" stroke="#b0b0b0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M0.5 3 Q2.5 0.4 5 3 Q7.5 0.4 9.5 3"/></svg></div><div class="ag-gull" style="left:-56px;top:1px;animation-delay:-1.7s"><svg viewBox="0 0 10 4" width="9" height="4" fill="none" stroke="#b0b0b0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M0.5 3 Q2.5 0.4 5 3 Q7.5 0.4 9.5 3"/></svg></div></div><div class="ag-road"></div><div class="ag-tractor" aria-hidden="true">
 <svg viewBox="1 3.4 22 16.8" width="26" height="20" fill="#888"><path d="M19.5 12c.93 0 1.78.28 2.5.76V8c0-1.1-.9-2-2-2h-6.29l-1.06-1.06 1.41-1.41-.71-.71-3.53 3.53.71.71 1.41-1.41L13 6.71V9c0 1.1-.9 2-2 2h-.54c.95 1.06 1.54 2.46 1.54 4 0 .34-.04.67-.09 1h3.14c.25-2.25 2.14-4 4.45-4"/><path d="M19.5 13c-1.93 0-3.5 1.57-3.5 3.5s1.57 3.5 3.5 3.5 3.5-1.57 3.5-3.5-1.57-3.5-3.5-3.5m0 5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5M4 9h5c0-1.1-.9-2-2-2H4c-.55 0-1 .45-1 1s.45 1 1 1m5.83 4.82-.18-.47.93-.35c-.46-1.06-1.28-1.91-2.31-2.43l-.4.89-.46-.21.4-.9C7.26 10.13 6.64 10 6 10c-.53 0-1.04.11-1.52.26l.34.91-.47.18-.35-.93c-1.06.46-1.91 1.28-2.43 2.31l.89.4-.21.46-.9-.4C1.13 13.74 1 14.36 1 15c0 .53.11 1.04.26 1.52l.91-.34.18.47-.93.35c.46 1.06 1.28 1.91 2.31 2.43l.4-.89.46.21-.4.9c.55.22 1.17.35 1.81.35.53 0 1.04-.11 1.52-.26l-.34-.91.47-.18.35.93c1.06-.46 1.91-1.28 2.43-2.31l-.89-.4.21-.46.9.4c.22-.55.35-1.17.35-1.81 0-.53-.11-1.04-.26-1.52zm-2.68 3.95c-1.53.63-3.29-.09-3.92-1.62-.63-1.53.09-3.29 1.62-3.92 1.53-.63 3.29.09 3.92 1.62.64 1.53-.09 3.29-1.62 3.92"/></svg></div>`;
 const agentWork = (label) => label ? `<div class="ag-work"><i></i>${label}\u2026</div>` : '';
 function agentUnlock() {
@@ -5100,7 +5291,7 @@ function agentRender(q) {
     agentUi.replies.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => agentAnswer(q.replies[Number(b.dataset.k)], q)));
     agentUi.past.innerHTML = agentState.hist.length
         ? 'Decisions so far ' + agentState.hist.map((h, k) => h.tool
-            ? `<button type="button" class="chip tool" data-k="${k}" title="Open this tool again">${AGENT_TOOL_ICON}${escapeHtml(h.reply)}</button>`
+            ? `<button type="button" class="chip tool" data-tool="${h.tool}" data-k="${k}" title="Open this tool again">${AGENT_TOOL_ICON}${escapeHtml(h.reply)}</button>`
             : `<button type="button" class="chip" data-k="${k}" title="Go back to this question">${escapeHtml(h.reply)}</button>`).join('')
         : '';
 }
@@ -5135,7 +5326,7 @@ function yieldToolCard() {
     const picked = agentState.yieldMetric;
     return agentToolCard('yield', 'Satellite yield assessment', picked ? 'done' : f ? 'running' : 'wait',
         [['Input', 'Satellite NDVI through the growing seasons, 2017 to 2026'],
-         ['Result', picked ? `Metric used as the proxy for yield: <b>${picked}</b>` : 'The metric that will be used as the proxy for yield']],
+         ['Result', picked ? `Metric used as the yield proxy: <b>${picked}</b>` : 'The metric that will be used as the yield proxy']],
         '');
 }
 // While the satellite yield tool is running (a farm is open in its panel) the agent shrinks to a slim bar and waits;
@@ -5155,13 +5346,15 @@ function agentToolIn(panelOrDialog) {
 }
 // Each tool has a message for the footer (with an information icon) and a longer explanation behind the icon.
 // The metrics the satellite yield assessment can offer as the proxy for yield (peak NDVI is the one built so far).
-const YIELD_METRICS = [{ key: 'peak NDVI', label: 'Peak NDVI' }];
+
+// Every tool's footer ends the same way: what to do, "and then click" and the return icon (the button at the top right of the tool).
+const retMsg = (what) => `${what} and then click <span style="display:inline-flex;vertical-align:-3px">${RETURN_ICON}</span>`;
 const AGENT_TOOL_DEFS = {
-    yield: { name: 'Satellite yield assessment', msg: 'Identify the metric to use and then return to the agent',
-        info: '<p><b>What it does</b> Shows the satellite record (NDVI) of the farm you click, through the growing seasons.</p><p><b>Your choice</b> Pick the metric that will be used as the proxy for crop yield, then return to the agent with the return icon at the top right.</p>' },
-    optimum: { name: 'Optimum vegetation cover', msg: 'Set the optimum and then return to the agent',
-        info: '<p><b>What it does</b> Helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms.</p><p><b>How are the values calculated?</b> Yield is the peak NDVI of each farm, the highest value across its cloud-free satellite scenes, scaled to an indicative t/ha. Natural vegetation cover is the share of each grid cell that is forest (NLCD 2024). Total production per cell is its mean yield times the share left as cropland.</p><p><b>Your choice</b> Change the target and watch the values update, then return to the agent with the return icon at the top right.</p>' },
-    design: { name: 'Spatial design', msg: 'Finish the design and then return to the agent', info: '' },
+    yield: { name: 'Satellite yield assessment', get msg() { return retMsg('Select the yield proxy'); },
+        info: '<p><b>What it does</b> Shows the satellite record (RGB and NDVI) of the farm you click, through the growing seasons.</p><p><b>Your choice</b> Choose the metric that will be used as the yield proxy by clicking its name above the yield value (peak NDVI, average annual peak, or average annual area under the NDVI curve), then return to the agent with the return icon at the top right.</p><p><b>Navigation</b> Click a marker on the chart to see the imagery for that date, then use the <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg> and <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg> arrow keys to move backwards and forwards in time.</p>' },
+    optimum: { name: 'Optimum vegetation cover', get msg() { return retMsg('Identify the optimum'); },
+        get info() { return '<p><b>What it does</b> Helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms.</p><p><b>How are the values calculated?</b> Yield is ' + yieldMetricDef().how + ', scaled to an indicative t/ha. Natural vegetation cover is the share of each grid cell that is forest (NLCD 2024). Total production per cell is its mean yield times the share left as cropland.</p><p><b>Your choice</b> Change the target and watch the values update, then return to the agent with the return icon at the top right.</p>'; } },
+    design: { name: 'Spatial design', get msg() { return retMsg('Finish the design'); }, info: '' },
 };
 const RETURN_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>';
 function agentToolBand(id) { return `${AGENT_TOOL_ICON}<span>Tool &middot; ${AGENT_TOOL_DEFS[id].name}</span><button type="button" class="tool-return" title="Return to agent" aria-label="Return to agent">${RETURN_ICON}</button>`; }
@@ -5182,7 +5375,7 @@ function syncToolRunning() {
     }
     const active = dTool || pTool;
     agentUi.panel.classList.toggle('tool-running', !!active);
-    if (active) document.getElementById('agent-run-name').textContent = AGENT_TOOL_DEFS[active].name;
+    if (active) { document.getElementById('agent-run-name').textContent = AGENT_TOOL_DEFS[active].name; document.getElementById('agent-running').dataset.tool = active; }
     const running = pTool === 'yield';
     if (running && !agentState.toolWasRunning) {
         // Entering the yield tool: the cell colourings are not needed, so hide them (and they stay hidden when the
@@ -5199,8 +5392,10 @@ function agentToolDecide(id) {
     if (agentState.busy) return;
     let reply = '';
     if (id === 'yield') {
-        clearSelection(); // the tool is finished: close its panel; the agent now asks which metric to use
-        reply = 'Satellite yield assessment';
+        clearSelection(); // the tool is finished: close its panel; the metric picked in it is the proxy for yield
+        agentState.yieldMetric = yieldMetricDef().chip;
+        agentSetCheck('yield-toggle', true);
+        reply = `Yield proxy: ${yieldMetricDef().chip}`;
     } else if (id === 'optimum') {
         document.getElementById('yield-chart-close').click();
         if (AGENT_TURNS[agentState.i].id === AGENT_TOOL_TURN[id]) agentSetRadio('reforest-toggle');
@@ -5266,6 +5461,47 @@ agentUi.thread.addEventListener('click', (event) => {
         document.getElementById('cell-zoom-button').click();
     }
 });
+// Company-wide strategy (rough, until the roll-out to every cell is built): each cell is taken on its own and planted up to the
+// optimum forest cover if it is below it. Cost = trees x planting cost; the yearly benefit uses the same production curve as the
+// spatial design. Benefits build up over RAMP years as the trees mature; nothing is discounted.
+const STRATEGY = { years: 25, ramp: 10 };
+function strategyEstimate() {
+    productionPoints(gridSizeMeters || SECTION_M);
+    const target = optimumPct();
+    const rel = (x) => Math.max(1, idealProduction(x));
+    let cells = 0, treeHa = 0, cost = 0, annual = 0;
+    const all = ycState.points.filter((p) => p.ha > 0);
+    for (const p of all) {
+        if (p.forest * 100 >= target) continue; // already at or above the optimum: left as it is
+        const need = (target / 100 - p.forest) * p.ha;
+        const prod = tonnesPerHa(p.ndvi) * p.ha * (1 - p.forest);
+        annual += (rel(target) - rel(p.forest * 100)) / rel(p.forest * 100) * prod * CONSTANTS.cropPrice;
+        treeHa += need; cost += need * CONSTANTS.plantingCost; cells++;
+    }
+    const net = [-cost];
+    let cum = 0, payback = null;
+    for (let t = 1; t <= STRATEGY.years; t++) {
+        cum += annual * Math.min(1, t / STRATEGY.ramp);
+        net.push(cum - cost);
+        if (payback === null && cum >= cost) payback = t;
+    }
+    return { cells, total: all.length, treeHa, cost, annual, net, payback, benefit: cum };
+}
+function strategyCard(e) {
+    const W = 300, H = 92, L = 6, R = 6, T = 10, B = 16;
+    const lo = Math.min(...e.net), hi = Math.max(...e.net, 0), span = hi - lo || 1;
+    const x = (t) => L + (W - L - R) * t / STRATEGY.years, y = (v) => T + (H - T - B) * (1 - (v - lo) / span);
+    const line = e.net.map((v, t) => `${t ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    const stat = (k, v, sub) => `<div class="ag-stat"><span>${k}</span><b>${v}</b>${sub ? `<i>${sub}</i>` : ''}</div>`;
+    return `<div class="ag-sum"><div class="ag-sum-h">Company-wide restoration strategy</div><div class="ag-stats">`
+        + stat('Cells to restore', `${e.cells} of ${e.total}`) + stat('Trees to plant', `${fmtHa(e.treeHa)} ha`)
+        + stat('Total investment', fmtMoney(e.cost)) + stat('Benefit a year', fmtMoney(e.annual), 'once trees mature')
+        + '</div><div class="ag-sum-t">Net benefit through time</div>'
+        + `<svg viewBox="0 0 ${W} ${H}" class="ag-sum-chart" role="img" aria-label="Cumulative net benefit over ${STRATEGY.years} years"><line x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#bbb" stroke-dasharray="3,3"/><path d="${line}" fill="none" stroke="#2e6b4f" stroke-width="2"/>`
+        + (e.payback ? `<circle cx="${x(e.payback).toFixed(1)}" cy="${y(0).toFixed(1)}" r="3.5" fill="#2e6b4f"/>` : '')
+        + `<text x="${L}" y="${H - 3}" font-size="10" fill="#888">Year 0</text><text x="${W - R}" y="${H - 3}" font-size="10" fill="#888" text-anchor="end">Year ${STRATEGY.years}</text></svg>`
+        + `<div class="ag-sum-f">${e.payback ? `Pays back in year <b>${e.payback}</b>. ` : 'Does not pay back within the period. '}Over ${STRATEGY.years} years the benefit is <b>${fmtMoney(e.benefit)}</b>, ${e.cost > 0 ? `<b>${(e.benefit / e.cost).toFixed(1)}</b> times the investment` : 'with no investment needed'}.</div></div>`;
+}
 const AGENT_TURNS = [
     {
         id: 'sites', work: 'Finding your farms',
@@ -5352,20 +5588,22 @@ const AGENT_TURNS = [
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
             agentState.yieldMetric = null;
+            agentState.hist = agentState.hist.filter((h) => h.id !== 'yieldmetric');
             agentSetCheck('farms-toggle', true);
-            return { html: `${note}For this I will use the <b>satellite yield assessment</b> tool. Click a farm on the map and look through its satellite record in the panel, to decide which measure best stands in for crop yield.</div>${yieldToolCard()}<div class="ag-msg" style="display:none">`, replies: [] };
+            return { html: `${note}For this I will use the <b>Satellite yield assessment</b> tool. Click a farm on the map to look through its satellite record and decide which metric is the best proxy for yield.</div>${yieldToolCard()}<div class="ag-msg" style="display:none">`, replies: [] };
         },
         async apply() {},
     },
     {
         // After the tool: the agent asks which of the metrics the satellite record offers should stand in for yield.
         id: 'yieldmetric', work: 'Applying the metric',
+        skip: () => true, // the metric is now chosen inside the satellite yield assessment tool
         async prepare() {
-            return { html: 'Which metric should I use as the proxy for crop yield?', replies: YIELD_METRICS.map((m) => m.label) };
+            return { html: 'Which metric should I use as the proxy for crop yield?', replies: YIELD_METRIC_DEFS.map((m) => m.label) };
         },
         async apply(reply) {
-            const m = YIELD_METRICS.find((x) => x.label === reply) || YIELD_METRICS[0];
-            agentState.yieldMetric = m.key;
+            const m = YIELD_METRIC_DEFS.find((x) => x.label === reply) || YIELD_METRIC_DEFS[0];
+            agentState.yieldMetric = m.chip;
             agentSetCheck('yield-toggle', true);
         },
     },
@@ -5374,7 +5612,7 @@ const AGENT_TURNS = [
         async prepare() {
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
-            return { html: `${note}Next I will use my <b>optimum vegetation cover</b> tool. This tool helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms. Open the tool, set the value, then return to me.</div>${optimumToolCard('wait')}<div class="ag-msg" style="display:none">`, replies: [] };
+            return { html: `${note}Next I will use the <b>Optimum vegetation cover</b> tool. This tool helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms. Open the tool, set the value, then return to me.</div>${optimumToolCard('wait')}<div class="ag-msg" style="display:none">`, replies: [] };
         },
         async apply() {},
     },
@@ -5388,7 +5626,22 @@ const AGENT_TURNS = [
     {
         id: 'rollout', work: '',
         async prepare() {
-            return { html: 'That cell is designed. <b>Rolling out to all cells</b>, working with the neighbouring cells, is the next step and is not built yet. You can click another cell to design it too.', replies: [] };
+            return { html: 'That cell is designed. <b>Rolling out the design to every other cell</b> is still to come, and it needs more work: a cell cannot be designed in isolation, because the neighbouring cells\' designs, connectivity and contiguous blocks all matter. For now I will skip it and estimate the programme from each cell\'s own target. You can still click another cell to design it too.', replies: ['Show the strategy'] };
+        },
+        async apply() {},
+    },
+    {
+        id: 'strategy', work: 'Working out the strategy',
+        async prepare() {
+            const e = strategyEstimate();
+            return { html: `Here is the <b>company-wide restoration strategy</b> for your supply base: bringing every cell below the ${optimumPct()}% optimum up to it. These are first estimates, using the planting cost and crop price in your assumptions, with the benefit building up over ${STRATEGY.ramp} years as the trees mature and no discounting.</div>${strategyCard(e)}`, replies: ['Publish and share'] };
+        },
+        async apply() {},
+    },
+    {
+        id: 'publish', work: '',
+        async prepare() {
+            return { html: 'The last step is to <b>publish and share</b> your proposed restoration work with the community. Restor is where you can share all of your detailed restoration projects.</div><a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a><div>', replies: [] };
         },
         async apply() {},
     },
@@ -5470,7 +5723,7 @@ window.addEventListener('sotw-auth', () => { if (current_user && agentState.wait
 agentShow(0);
 // Jump straight to a step: ?step=<id> in the address, or agentJump('<id>') from the console. Every earlier step is run with
 // its usual answer, so the map and the choices are set up as if you had clicked through. Step ids: sites, crop, grid,
-// landcover, yield, yieldtool, yieldmetric, optimum, handoff, rollout.
+// landcover, yield, yieldtool, yieldmetric, optimum, handoff, rollout, strategy, publish.
 const AGENT_DEFAULT_REPLIES = { sites: 'Use these farms', crop: 'All crops', grid: 'Go with BLM cells', landcover: 'Carry on', yield: 'Use satellite data', yieldmetric: 'Peak NDVI' };
 async function agentJump(id) {
     const target = AGENT_TURNS.findIndex((t) => t.id === id);
@@ -5550,3 +5803,95 @@ function makeDraggable(win, handleSelectors) {
 }
 makeDraggable(document.getElementById('ndvi-panel'), ['#tool-band', '#ndvi-panel-header']);
 makeDraggable(document.getElementById('yield-chart-dialog'), ['#yc-tool-band', '#yield-chart-header']);
+
+
+// ---------------------------------------------------------------------------
+// Account panel (avatar, top right): profile and the constants used across the app. Kept per user in this browser's
+// localStorage, so they apply in every session.
+// ---------------------------------------------------------------------------
+const CONSTANT_DEFS = [
+    { group: 'Costs and prices', obj: CONSTANTS, prop: 'plantingCost', label: 'Planting cost', unit: '$ / ha', min: 0, step: 50, tip: 'Seedlings, planting and early care, per hectare of trees. Used for the cost in the cost-benefit line. US NRCS tree and shrub establishment scenarios (practice 612) put hand planting with tree protection at about $1,300 per acre (about $3,200 per hectare); larger mechanical plantings cost less.' },
+    { group: 'Costs and prices', obj: CONSTANTS, prop: 'cropPrice', label: 'Crop price', unit: '$ / t', min: 0, step: 5, tip: 'Farm-gate price used to value the extra production. Typical US grain prices are $180 to $280 per tonne.' },
+];
+CONSTANT_DEFS.forEach((d) => { d.def = d.obj[d.prop]; });
+const account = { profile: { name: '', org: '', role: '' } };
+const accountKey = () => `sotw-account:${current_user ? current_user.uid : ''}`;
+function saveAccount() {
+    if (!current_user) return;
+    const constants = {};
+    for (const d of CONSTANT_DEFS) if (d.obj[d.prop] !== d.def) constants[d.prop] = d.obj[d.prop];
+    try { localStorage.setItem(accountKey(), JSON.stringify({ profile: account.profile, constants })); } catch (e) { /* storage full or blocked */ }
+}
+function applyConstantsChanged() {
+    const t = document.getElementById('reforest-target');
+    if (t && String(t.value) !== String(CONSTANTS.defaultTarget) && !account.targetTouched) { t.value = CONSTANTS.defaultTarget; t.dispatchEvent(new Event('input', { bubbles: true })); }
+    try { if (designState.data && designState.edit) renderDesignPanel(); } catch (e) { /* design panel not open */ }
+    try { const dlg = document.getElementById('yield-chart-dialog'); if (dlg && getComputedStyle(dlg).display !== 'none') drawYieldChart(); } catch (e) { /* chart not open */ }
+}
+function loadAccount() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(accountKey()) || '{}'); } catch (e) { /* ignore a damaged entry */ }
+    for (const d of CONSTANT_DEFS) { const v = saved.constants && saved.constants[d.prop]; d.obj[d.prop] = Number.isFinite(v) ? v : d.def; }
+    account.profile = { name: '', org: '', role: '', ...(saved.profile || {}) };
+    applyConstantsChanged();
+    renderAccountPanel();
+}
+function resetAccount() {
+    for (const d of CONSTANT_DEFS) d.obj[d.prop] = d.def;
+    account.profile = { name: '', org: '', role: '' };
+    applyConstantsChanged();
+}
+const accountPanel = document.getElementById('account-panel');
+function renderAccountPanel() {
+    if (!current_user) { accountPanel.innerHTML = ''; return; }
+    const u = current_user, p = account.profile;
+    const tab = account.tab || 'profile';
+    const field = (id, label, value, ph, ro) => `<label class="ac-field"><span>${label}</span><input type="text" id="${id}" value="${escapeHtml(value)}" placeholder="${ph}"${ro ? ' readonly' : ''}></label>`;
+    const rows = CONSTANT_DEFS.map((d, i) => `<label class="ac-const" title="${escapeHtml(d.tip)}"><span>${d.label}</span><input type="number" data-c="${i}" value="${d.obj[d.prop]}" min="${d.min ?? ''}" max="${d.max ?? ''}" step="${d.step}"><em>${d.unit}</em></label>`).join('');
+    // Both tabs are always in the panel, stacked in one grid cell, so the box keeps the height of the taller one.
+    const profilePane = `<div class="ac-me">${u.photoURL ? `<img src="${u.photoURL}" alt="" referrerpolicy="no-referrer">` : ''}<div><b>${escapeHtml(p.name || u.displayName || '')}</b><div>${escapeHtml(u.email || '')}</div></div></div>
+        ${field('ac-name', 'Name', p.name || u.displayName || '', 'Your name')}
+        ${field('ac-email', 'Email', u.email || '', '', true)}
+        ${field('ac-org', 'Organization', p.org, 'e.g. Restor')}`;
+    const assumptionsPane = `<div class="ac-note">The figures the analysis uses for costs and benefits, in every session. Hover a label for what it means. Saved in this browser.</div>${rows}
+        <button type="button" id="ac-reset" class="ac-btn">Reset to defaults</button>`;
+    accountPanel.innerHTML = `<div class="ac-head"><span>Your account</span><button type="button" id="account-close" aria-label="Close">&times;</button></div>
+      <div class="ac-tabs"><button type="button" data-tab="profile" class="${tab === 'profile' ? 'on' : ''}">Profile</button><button type="button" data-tab="assumptions" class="${tab === 'assumptions' ? 'on' : ''}">Assumptions</button></div>
+      <div class="ac-body"><div class="ac-panes"><div class="ac-pane${tab === 'profile' ? ' on' : ''}">${profilePane}</div><div class="ac-pane${tab === 'assumptions' ? ' on' : ''}">${assumptionsPane}</div></div><button type="button" id="ac-signout" class="ac-btn ac-out">Sign out</button></div>`;
+    accountPanel.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { account.tab = b.dataset.tab; accountPanel.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b)); accountPanel.querySelectorAll('.ac-pane').forEach((p, i) => p.classList.toggle('on', (i === 0) === (b.dataset.tab === 'profile'))); }));
+    document.getElementById('account-close').addEventListener('click', () => { accountPanel.hidden = true; });
+    for (const [id, key] of [['ac-name', 'name'], ['ac-org', 'org']]) {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', (e) => { account.profile[key] = e.target.value; saveAccount(); });
+    }
+    accountPanel.querySelectorAll('[data-c]').forEach((inp) => inp.addEventListener('input', () => {
+        const d = CONSTANT_DEFS[Number(inp.dataset.c)], v = parseFloat(inp.value);
+        if (!Number.isFinite(v) || v < (d.min ?? -Infinity) || v > (d.max ?? Infinity)) return; // ignore a half-typed or out-of-range number
+        d.obj[d.prop] = v;
+        saveAccount();
+        applyConstantsChanged();
+    }));
+    const reset = document.getElementById('ac-reset');
+    if (reset) reset.addEventListener('click', () => {
+        for (const d of CONSTANT_DEFS) d.obj[d.prop] = d.def;
+        saveAccount(); applyConstantsChanged(); renderAccountPanel();
+    });
+    document.getElementById('ac-signout').addEventListener('click', async () => {
+        accountPanel.hidden = true;
+        await signOut(auth);
+        current_user = null;
+        updateLoginButton();
+    });
+}
+function toggleAccountPanel() {
+    if (!current_user) return;
+    if (accountPanel.hidden) renderAccountPanel();
+    accountPanel.hidden = !accountPanel.hidden;
+}
+document.addEventListener('pointerdown', (e) => {
+    if (!accountPanel.hidden && !accountPanel.contains(e.target) && !document.getElementById('login-button').contains(e.target)) accountPanel.hidden = true;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') accountPanel.hidden = true; });
+window.addEventListener('sotw-auth', () => {
+    if (current_user) loadAccount(); else { accountPanel.hidden = true; resetAccount(); renderAccountPanel(); }
+});

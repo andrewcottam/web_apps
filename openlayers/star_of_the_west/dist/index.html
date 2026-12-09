@@ -54,6 +54,37 @@
       overflow: hidden;
     }
 
+    #account-panel { position: absolute; top: 50px; right: 0; z-index: 11; width: 290px; max-width: calc(100vw - 20px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #333; overflow: hidden; }
+    #account-panel[hidden] { display: none; }
+    #account-panel .ac-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; background: #f4f4f4; font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
+    #account-panel .ac-head button { border: 0; background: none; font-size: 18px; line-height: 1; color: #888; cursor: pointer; padding: 0 2px; }
+    #account-panel .ac-tabs { display: flex; border-bottom: 1px solid #e4e4e4; }
+    #account-panel .ac-tabs button { flex: 1; padding: 7px 0; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; color: #888; cursor: pointer; }
+    #account-panel .ac-tabs button.on { color: #2e6b4f; border-bottom-color: #2e6b4f; font-weight: 600; }
+    #account-panel .ac-body { padding: 14px 18px 18px; overflow-y: auto; }
+    #account-panel .ac-panes { display: grid; }
+    #account-panel .ac-pane { grid-area: 1 / 1; visibility: hidden; }
+    #account-panel .ac-pane.on { visibility: visible; }
+    #account-panel .ac-me { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    #account-panel .ac-me img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; }
+    #account-panel .ac-me div div { color: #777; font-size: 11px; }
+    #account-panel .ac-field { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; margin: 12px 0; }
+    #account-panel .ac-field span, #account-panel .ac-const span { color: #666; }
+    #account-panel input { box-sizing: border-box; width: 100%; padding: 3px 7px; border: 1px solid #d4d4d4; border-radius: 6px; font: inherit; color: #333; }
+    #account-panel input[readonly] { background: #f6f6f6; color: #888; }
+    #account-panel .ac-note { color: #888; font-size: 11px; margin-bottom: 12px; }
+    #account-panel .ac-const { display: grid; grid-template-columns: 1fr 70px 38px; align-items: center; gap: 8px; margin: 12px 0; cursor: help; }
+    #account-panel .ac-const em { font-style: normal; color: #999; font-size: 11px; }
+    #account-panel .ac-btn { display: block; width: 100%; margin-top: 16px; padding: 6px 8px; border: 1px solid #d4d4d4; border-radius: 8px; background: white; font: inherit; color: #444; cursor: pointer; }
+    #account-panel .ac-btn:hover { background: #f4f4f4; }
+    #account-panel .ac-out { margin-top: 10px; color: #b3261e; }
+    #ndvi-site-info .yp-pick { border: 0; border-bottom: 1px dotted #999; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+    #ndvi-site-info .yp-pick:hover { color: #2c4a6e; border-bottom-color: #2c4a6e; }
+    #yp-menu { position: fixed; z-index: 1200; background: white; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); padding: 4px; min-width: 170px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    #yp-menu[hidden] { display: none; }
+    #yp-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 9px; border-radius: 5px; font: inherit; font-size: 12px; color: #333; cursor: pointer; }
+    #yp-menu button:hover { background: #f1f1f1; }
+    #yp-menu button.on { background: #e9eef4; color: #2c4a6e; font-weight: 600; }
     #login-button img {
       width: 100%;
       height: 100%;
@@ -78,7 +109,12 @@
     #ndvi-site-info .info-value { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; white-space: nowrap; }
     #ndvi-site-info .info-value.crop { overflow: hidden; text-overflow: ellipsis; display: block; }
     #ndvi-site-info .ndvi-chip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15); flex-shrink: 0; }
+    #ndvi-site-info .yp-item { position: relative; }
+    #ndvi-site-info .yp-tip { display: none; position: absolute; right: 0; top: calc(100% + 6px); width: 230px; box-sizing: border-box; padding: 9px 12px; background: white; color: #444; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.06); font-size: 12px; font-weight: 400; font-style: normal; letter-spacing: 0; text-transform: none; line-height: 1.45; text-align: left; white-space: normal; z-index: 60; pointer-events: none; }
+    #ndvi-site-info .yp-item:hover .yp-tip { display: block; }
+    #ndvi-site-info .yp-tip b { display: block; margin-bottom: 3px; color: #888; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
     #ndvi-site-info .info-year { color: #999; font-size: 11px; }
+    #ndvi-site-info .info-value:has(.info-year) { align-items: baseline; }
     #ndvi-site-info .info-unit { color: #777; }
 
     #yield-info {
@@ -161,13 +197,13 @@
     #data-notice { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 1100; display: flex; align-items: flex-start; gap: 12px; max-width: min(560px, calc(100vw - 40px)); padding: 12px 14px 12px 16px; background: #fff8e6; border: 1px solid #f0d890; border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; line-height: 1.45; color: #5a4a10; }
     #data-notice[hidden] { display: none; }
     #data-notice button { flex: none; border: 0; background: none; font-size: 18px; line-height: 1; color: #8a7420; cursor: pointer; padding: 0 2px; }
-    #setup-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; display: flex; align-items: center; gap: 14px; width: min(400px, calc(100vw - 40px)); box-sizing: border-box; padding: 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
+    #setup-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 950; display: flex; align-items: center; gap: 14px; width: max-content; max-width: min(400px, calc(100vw - 40px)); box-sizing: border-box; padding: 14px 20px 14px 18px; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }
     #setup-box[hidden] { display: none; }
     body.signed-out #agent { display: none; } /* no agent (or layers box) until someone is signed in */
     body.setting-up #agent { display: none; } /* the agent appears once everything has loaded */
     #setup-box.repeat .setup-once { display: none; }
     #setup-box .setup-title { font-size: 13px; font-weight: 650; margin-bottom: 2px; }
-    #setup-box .setup-line { font-size: 12px; color: #777; line-height: 1.4; }
+    #setup-box .setup-line { min-width: 205px; font-size: 12px; color: #777; line-height: 1.4; }
     #setup-box .setup-spinner { flex: none; width: 24px; height: 24px; border: 3px solid #e3e3e3; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     #login-gate {
       position: fixed;
@@ -232,18 +268,24 @@
     #agent-past:empty { display: none; }
     #agent-past .chip { display: inline-flex; align-items: center; vertical-align: middle; height: 22px; line-height: 1; box-sizing: border-box; margin: 0 4px 4px 0; padding: 0 8px; border-radius: 999px; background: #f3f3f3; color: #666; font-size: 11px; cursor: pointer; border: none; font-family: inherit; }
     #agent-past .chip:hover { background: #e8e8e8; }
-    #agent-past .chip.tool { gap: 4px; }
+    #agent-past .chip.tool { gap: 4px; background: var(--tcb, #f3f3f3); color: var(--tc, #666); }
+    #agent-past .chip.tool:hover { background: var(--tcb, #e8e8e8); filter: brightness(0.94); }
     #agent-past .chip svg { flex: none; display: block; }
-    #agent-past .chip.tool svg { color: #888; }
+    #agent-past .chip.tool svg { color: var(--tc, #888); opacity: 0.8; }
     .ag-msg { margin: 8px 0; line-height: 1.5; }
     .ag-msg.me { text-align: right; }
     .ag-msg.me span { display: inline-block; background: #f0f0f0; border-radius: 12px; padding: 4px 11px; }
     #agent-body { display: flex; flex-direction: column; }
     #agent-body #agent-thread { flex: 1 1 auto; }
     #setup-scene { position: relative; flex: none; width: 110px; height: 26px; overflow: hidden; }
-    .ag-tractor { position: absolute; bottom: 5px; left: 0; will-change: transform; animation: ag-drive 5s linear infinite; }
+    .ag-tractor { position: absolute; bottom: 4px; left: 0; will-change: transform; animation: ag-drive 5s linear infinite; }
     .ag-tractor svg { display: block; animation: ag-bump 0.4s ease-in-out infinite; }
     .ag-road { position: absolute; left: 0; bottom: 0; width: 100%; height: 6px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6' viewBox='0 0 16 6'%3E%3Cg fill='none' stroke='%23c4c4c4' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0.5 3.6 L2.5 2 L4.5 3.8 L6.5 2.6'/%3E%3Cpath d='M9.5 2.8 L11.5 4 L13.5 2.2 L15.5 3.4'/%3E%3C/g%3E%3C/svg%3E") repeat-x left center; will-change: clip-path; animation: ag-lay 5s linear infinite; }
+    .ag-gulls { position: absolute; left: 0; top: 0; width: 0; height: 100%; will-change: transform; animation: ag-drive 5s linear infinite; }
+    .ag-gull { position: absolute; animation: ag-hover 2.2s ease-in-out infinite; }
+    .ag-gull svg { display: block; transform-origin: 50% 100%; animation: ag-flap 0.7s ease-in-out infinite; }
+    @keyframes ag-hover { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(-2px, -2px, 0); } }
+    @keyframes ag-flap { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.45); } }
     .ag-wheel { animation: ag-roll 1.2s linear infinite; }
     @keyframes ag-drive { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(84px, 0, 0); } } /* transforms only, so it runs smoothly on the GPU */
     @keyframes ag-lay { from { clip-path: inset(0 76% 0 0); } to { clip-path: inset(0 0 0 0); } }
@@ -251,7 +293,10 @@
     @keyframes ag-roll { to { transform: rotate(360deg); } }
     .ag-work { font-size: 12px; color: #888; display: flex; align-items: center; gap: 6px; margin: 12px 0 10px; }
     .ag-work i { width: 12px; height: 12px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
-    .ag-tool { margin: 8px 0; border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; overflow: hidden; }
+    /* Each tool has the colour of its title bar: navy for the yield assessment and spatial design, green for the optimizer. */
+    [data-tool="yield"], [data-tool="design"] { --tc: #2c4a6e; --tcb: rgba(44, 74, 110, 0.16); }
+    [data-tool="optimum"] { --tc: #2e6b4f; --tcb: rgba(46, 107, 79, 0.17); }
+    .ag-tool { margin: 8px 0; border: 1px solid var(--tcb, #e0e0e0); border-radius: 10px; background: #fafafa; overflow: hidden; }
     .ag-tool-h { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: #666; border-bottom: 1px solid #ececec; }
     .ag-tool-h svg { flex: none; color: #888; }
     .ag-tool-h b { color: #333; font-weight: 600; flex: 1; }
@@ -260,15 +305,26 @@
     .ag-tool-st i { width: 10px; height: 10px; border: 2px solid #ddd; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     .ag-tool-b { padding: 6px 10px 8px; font-size: 12px; line-height: 1.5; color: #444; }
     .ag-tool-b div span { display: inline-block; width: 44px; color: #999; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .ag-sum { margin: 8px 0; border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; padding: 8px 10px 10px; font-size: 12px; color: #444; }
+    .ag-sum-h { font-weight: 600; color: #333; margin-bottom: 6px; }
+    .ag-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+    .ag-stat span { display: block; color: #999; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .ag-stat b { font-size: 14px; color: #222; }
+    .ag-stat i { display: block; font-size: 10px; font-style: normal; color: #999; }
+    .ag-sum-t { margin: 10px 0 2px; color: #999; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .ag-sum-chart { width: 100%; height: auto; display: block; }
+    .ag-sum-f { margin-top: 4px; line-height: 1.45; }
+    .ag-link { display: inline-block; margin: 4px 0 2px; padding: 5px 14px; border-radius: 999px; background: #2e6b4f; color: white; font-size: 13px; text-decoration: none; }
+    .ag-link:hover { background: #255a42; }
     .ag-tool-open { margin: 0 10px 8px; border: 1px solid #cfcfcf; background: white; border-radius: 999px; padding: 2px 11px; font: inherit; font-size: 12px; color: #333; cursor: pointer; }
     .ag-tool-open:hover { background: #eaf4ee; border-color: #8cbf9f; }
     #agent-running { display: none; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
     #agent-panel.tool-running #agent-running { display: flex; }
     #agent-panel.tool-running #agent-body { min-height: 0 !important; }
     #agent-panel.tool-running #agent-past, #agent-panel.tool-running #agent-thread, #agent-panel.tool-running #agent-replies, #agent-panel.tool-running #agent-form { display: none; }
-    #agent-running .ag-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #eeeeee; color: #555; font-size: 12px; font-weight: 600; }
-    #agent-running .ag-chip svg { color: #888; }
-    #agent-running .ag-spin { width: 11px; height: 11px; border: 2px solid #d4d4d4; border-top-color: #5a9a73; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
+    #agent-running .ag-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; padding: 0 8px; border-radius: 999px; background: var(--tcb, #f3f3f3); color: var(--tc, #666); font-size: 11px; font-weight: 400; }
+    #agent-running .ag-chip svg { color: var(--tc, #888); opacity: 0.8; }
+    #agent-running .ag-spin { width: 10px; height: 10px; border: 2px solid rgba(0, 0, 0, 0.08); border-top-color: var(--tc, #5a9a73); opacity: 0.7; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     #agent-running .ag-run-sub { font-size: 12px; color: #888; }
     /* A tool the agent is running: a grey band with the tool icon at the top, and a common footer to leave it. */
     .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: #eceff1; color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -897,7 +953,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-B6xPvJVX.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-BmtyaGpx.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -913,7 +969,7 @@
         <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span></div>
       <div id="farms-note" hidden>Sign in (top right) to see these</div>
       <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select>
-        <div id="lb-yield-row"><label class="lb-row"><input type="checkbox" id="lb-yield" disabled> Colour by yield (peak NDVI)</label>
+        <div id="lb-yield-row"><label class="lb-row"><input type="checkbox" id="lb-yield" disabled> Colour by yield</label>
         <span id="lb-yield-legend" hidden><span class="lb-ramp"></span><span class="lb-ramp-l">low to high</span></span></div></div>
     </div>
     <div class="lb-section">
@@ -983,7 +1039,7 @@
     <div id="forest-cells-note" style="color:#666;font-size:12px;padding-left:22px" hidden></div>
 
     <div id="yield-options">
-      <label style="padding-left:22px"><input type="checkbox" id="yield-toggle" disabled> Yield proxy (peak NDVI)
+      <label style="padding-left:22px"><input type="checkbox" id="yield-toggle" disabled> Yield proxy
         <button type="button" id="yield-info-button" title="About the yield proxy" aria-label="About the yield proxy"
           style="margin-left:2px;width:18px;height:18px;padding:0;border:1px solid #999;border-radius:50%;background:white;color:#555;font-size:11px;font-weight:600;line-height:1;cursor:pointer">i</button>
       </label>
@@ -1046,7 +1102,7 @@
 
       <h3>From NDVI to t/ha and t/km² (optimizer charts)</h3>
       <ol>
-        <li><b>Yield (t/ha).</b> The peak NDVI is converted with an assumed straight line: 0.60 is 1 t/ha and 0.95 is 5 t/ha, so 4 t/ha per 0.35 NDVI. These two anchor points are a placeholder chosen to give plausible values, not taken from published relationships or from measured yields. They will be replaced by a calibration (for example ground-sampled plots) per crop.</li>
+        <li><b>Yield (t/ha).</b> The yield proxy chosen in the satellite yield assessment (peak NDVI, average annual peak or average annual area under the NDVI curve) is converted with an assumed straight line. For the two NDVI measures 0.60 is 1 t/ha and 0.95 is 5 t/ha, so 4 t/ha per 0.35 NDVI; for the area measure (the area above straight lines joining each year's seasonal minima) the lowest and highest farm values are put on that same line. These anchor points are a placeholder chosen to give plausible values, not taken from published relationships or from measured yields. They will be replaced by a calibration (for example ground-sampled plots) per crop.</li>
         <li><b>Total production (t/km²).</b> For each grid cell: the mean yield of its farms (weighted by acres), × 100 ha per km², × (1 − natural vegetation share from NLCD 2024). Using km² makes BLM sections (about 2.6 km²) and 1 km or 2 km cells directly comparable.</li>
         <li><b>Optimum.</b> Step 3 is an idealised curve with illustrative data; its peak sits at the value in the Optimum box.</li>
       </ol>
@@ -1102,6 +1158,7 @@
         <circle cx="12" cy="7" r="4"></circle>
       </svg>
     </button>
+    <div id="account-panel" hidden></div>
   </div>
 
   <div id="ndvi-panel">
@@ -1167,16 +1224,16 @@
       <div class="ndvi-settings-group">
         <div class="ndvi-settings-label">Max cloud threshold</div>
         <label class="ndvi-settings-row" title="Scenes with more than this share of cloud-masked pixels are left out of the chart and the yield proxy">
-          <input type="range" id="ndvi-settings-cloud" class="ndvi-settings-slim" min="0" max="100" value="50">
-          <span><span id="ndvi-settings-cloud-value">50</span>%</span>
+          <input type="range" id="ndvi-settings-cloud" class="ndvi-settings-slim" min="0" max="100" value="12">
+          <span><span id="ndvi-settings-cloud-value">12</span>%</span>
         </label>
         <div id="ndvi-settings-cloud-count" style="color:#888;font-size:10px;margin-top:2px"></div>
       </div>
       <div class="ndvi-settings-group dim-group dim-farm-only">
         <div class="ndvi-settings-label"><span class="dim-farm-label">Outside farm transparency</span><span class="dim-cell-label">Dim outside grid cell</span></div>
         <label class="ndvi-settings-row" title="Make the transparency of the imagery outside the farm greater so that the farm is highlighted more">
-          <input type="range" id="ndvi-settings-dim" min="0" max="100" value="10">
-          <span><span id="ndvi-settings-dim-value">10</span>%</span>
+          <input type="range" id="ndvi-settings-dim" min="0" max="100" value="25">
+          <span><span id="ndvi-settings-dim-value">25</span>%</span>
         </label>
       </div>
       <div class="ndvi-settings-group dim-group dim-cell-only">
@@ -1189,8 +1246,8 @@
       <div class="ndvi-settings-group dim-group">
         <div class="ndvi-settings-label">Base map transparency</div>
         <label class="ndvi-settings-row" title="Make the satellite imagery more transparent to see the data layers more clearly">
-          <input type="range" id="ndvi-settings-base" class="ndvi-settings-slim" min="0" max="100" value="0">
-          <span><span id="ndvi-settings-base-value">0</span>%</span>
+          <input type="range" id="ndvi-settings-base" class="ndvi-settings-slim" min="0" max="100" value="15">
+          <span><span id="ndvi-settings-base-value">15</span>%</span>
         </label>
       </div>
       </div>
