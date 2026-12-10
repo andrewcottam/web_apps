@@ -719,6 +719,106 @@ function applyYieldMetric(f) {
     f.set('yieldValue', Number.isFinite(v) ? v : null);
     f.set('yieldYear', note);
 }
+// ---- Measured yield (a column of the farm file) ----------------------------------------------------------------
+// Instead of the satellite proxy, the yield of each farm can come from a column of the FlatGeobuf file. Every value is put
+// on one scale, metric tonnes per hectare, whatever unit the file uses (see unitToTonnesPerHa).
+let yieldSourceMode = 'satellite'; // 'satellite' | 'measured'
+let measuredField = null;
+const ACRES_PER_HA = 2.47105381;
+const LB_KG = 0.45359237;
+// Kilograms in a US bushel of each crop (the standard test weights); 60 lb is the default.
+const BUSHEL_KG = { wheat: 60 * LB_KG, soybeans: 60 * LB_KG, corn: 56 * LB_KG, barley: 48 * LB_KG, oats: 32 * LB_KG, rye: 56 * LB_KG };
+function bushelKg(crop) {
+    const c = String(crop || '').toLowerCase();
+    const k = Object.keys(BUSHEL_KG).find((name) => c.includes(name));
+    return k ? BUSHEL_KG[k] : 60 * LB_KG;
+}
+// value in `unit` (such as "bu/acre", "cwt/acre", "kg/ha", "t/ha") to metric tonnes per hectare; null if the unit is not understood.
+function unitToTonnesPerHa(value, unit, crop) {
+    const m = String(unit || '').toLowerCase().replace(/\s+/g, '').match(/^(bu|bushels?|cwt|lbs?|pounds?|kg|kilograms?|t|mt|tonnes?|tons?)(?:\/|per)(ac|acres?|ha|hectares?)$/);
+    if (!m) return null;
+    const kgPerUnit = /^bu|^bushel/.test(m[1]) ? bushelKg(crop) : m[1] === 'cwt' ? 100 * LB_KG : /^lb|^pound/.test(m[1]) ? LB_KG
+        : m[1] === 'kg' || /^kilogram/.test(m[1]) ? 1 : /^ton$|^tons$/.test(m[1]) ? 907.18474 : 1000; // US short ton, otherwise metric tonne
+    const perAcre = /^ac/.test(m[2]);
+    return value * kgPerUnit * (perAcre ? ACRES_PER_HA : 1) / 1000;
+}
+// Columns of the loaded farms that could hold a yield: numeric, with a name that says so (otherwise any numeric column that is not an obvious ID, area or coordinate).
+// Properties the app puts on a farm itself (not columns of the file).
+const APP_FEATURE_PROPS = new Set(['yieldValue', 'yieldStats', 'yieldOutside', 'yieldYear', 'centerPoint', 'nePoint']);
+function measuredYieldCandidates() {
+    const cols = {};
+    for (const f of filteredFarms()) { // only the farms of the chosen crop
+        for (const [k, v] of Object.entries(f.getProperties())) {
+            if (k === 'geometry' || APP_FEATURE_PROPS.has(k) || v === null || v === undefined || v === '' || typeof v === 'object') continue;
+            const c = cols[k] ||= { name: k, n: 0, numeric: true };
+            if (!Number.isFinite(Number(v))) c.numeric = false; else c.n++;
+        }
+    }
+    const numeric = Object.values(cols).filter((c) => c.numeric && c.n > 0);
+    const named = numeric.filter((c) => /yield|yld|harvest|prod/i.test(c.name) && !/unit|basis|source|check|asof|date|year|flag/i.test(c.name));
+    if (named.length) return named;
+    return numeric.filter((c) => !/^(lat|lon|acres|csb_acres|dist_m|field_num|field_id|id|objectid)$/i.test(c.name) && !/lat|lon|acre|area|dist|_id$|^yieldyear/i.test(c.name));
+}
+// The unit a column is in: from a companion column (YIELD -> YIELD_UNIT) or from the column's own name; null if neither says.
+function measuredUnitOf(f, col) {
+    const u = f.get(col + '_UNIT') ?? f.get(col + '_UNITS') ?? f.get(col.toLowerCase() + '_unit');
+    if (u) return String(u);
+    const n = col.toLowerCase();
+    if (/(^|_)t_?ha|tonnes?_?ha|mt_?ha/.test(n)) return 't/ha';
+    if (/kg_?ha/.test(n)) return 'kg/ha';
+    if (/bu_?ac/.test(n)) return 'bu/acre';
+    if (/cwt/.test(n)) return 'cwt/acre';
+    if (/lb_?ac/.test(n)) return 'lb/acre';
+    return null;
+}
+// One field's measured yield in t/ha (null if it has none or the unit is not understood). Unit-less columns are taken as t/ha.
+function measuredTonnes(f) {
+    if (!measuredField) return null;
+    const raw = f.get(measuredField);
+    if (raw === null || raw === undefined || raw === '') return null;
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0) return null;
+    const unit = measuredUnitOf(f, measuredField);
+    return unit ? unitToTonnesPerHa(v, unit, f.get('CROP')) : v;
+}
+function applyMeasuredYield(f) {
+    const t = measuredTonnes(f);
+    f.set('yieldStats', null);
+    f.set('yieldOutside', false);
+    f.set('yieldValue', t);
+    f.set('yieldYear', 't/ha');
+}
+function applyMeasuredYieldAll() { for (const f of farmSource.getFeatures()) applyMeasuredYield(f); }
+// Plain-language summary of what was converted, for the agent.
+function measuredSummary() {
+    const byUnit = {};
+    let n = 0, sum = 0, lo = Infinity, hi = -Infinity;
+    for (const f of filteredFarms()) { // only the farms of the chosen crop
+        const t = measuredTonnes(f);
+        if (t === null) continue;
+        const u = measuredUnitOf(f, measuredField) || 't/ha';
+        byUnit[u] = (byUnit[u] || 0) + 1;
+        n++; sum += t; lo = Math.min(lo, t); hi = Math.max(hi, t);
+    }
+    return { n, byUnit, mean: n ? sum / n : 0, lo, hi };
+}
+// Switch between the satellite proxy and a measured column for every loaded field.
+function setYieldSource(mode, field) {
+    yieldSourceMode = mode;
+    measuredField = mode === 'measured' ? field : null;
+    if (mode === 'measured') {
+        applyMeasuredYieldAll();
+        prefetchForestCover(); // farms that now have a yield need their forest cover: read it in the background
+    } else {
+        for (const f of farmSource.getFeatures()) { f.set('yieldValue', undefined); f.set('yieldStats', undefined); }
+        if (lastNdviData) computeYieldForLoadedFields(selectedFarmFeature).catch((e) => console.error('Yield computation failed:', e));
+    }
+    updateYieldDomain();
+    farmLayer.changed();
+    updateYieldReadout(selectedFarmFeature);
+    ycRedrawIfOpen();
+    refreshToolCards();
+}
 const YIELD_RAMP = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#91cf60', '#1a9850'];
 // Colour stretch: from the lowest peak NDVI among the loaded fields to just above the
 // highest, recomputed as fields are computed (see updateYieldDomain).
@@ -815,6 +915,18 @@ function updateYieldReadout(feature) {
     const crop = feature.get('CROP');
     items.push(item('Crop', crop ? `<b>${escapeHtml(String(crop))}</b>` : '\u2013', { cls: 'crop', tip: crop ? escapeHtml(String(crop)) : '' }));
     const v = feature.get('yieldValue');
+    if (yieldSourceMode === 'measured') {
+        // The value as the grower reported it (with its unit and wet or dry basis); the metric tonnes per hectare used by the app is in the tooltip.
+        const raw = feature.get(measuredField), unit = measuredUnitOf(feature, measuredField), basis = feature.get(measuredField + '_BASIS');
+        const has = raw !== null && raw !== undefined && raw !== '';
+        const body = typeof v === 'number' && has
+            ? `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span><b>${escapeHtml(String(raw))}</b><span class="info-year">${escapeHtml((unit || 't/ha') + (basis ? ' (' + String(basis).toLowerCase() + ')' : ''))}</span>`
+            : '<span class="info-year">None reported</span>';
+        const tip = typeof v === 'number' ? `${v.toFixed(2)} t/ha (metric tonnes per hectare, as used in the optimizer)` : 'No measured yield for this field';
+        items.push(`<div class="info-item" title="${escapeHtml(tip)}"><span class="info-label">Measured yield</span><span class="info-value">${body}</span></div>`);
+        infoEl.innerHTML = items.join('');
+        return;
+    }
     const def = yieldMetricDef();
     // The label is the metric's name and doubles as the picker for which metric stands in for yield.
     const yItem = (valueHtml) => `<div class="info-item"><span class="info-label yp-item"><span class="yp-tip"><b>Yield proxy</b>${escapeHtml(def.tip)}.</span><button type="button" class="yp-pick" aria-haspopup="menu">${def.label} &#9662;</button></span><span class="info-value">${valueHtml}</span></div>`;
@@ -866,6 +978,13 @@ function setYieldNote(text) {
 }
 
 async function computeYieldForLoadedFields(selectedFeature) {
+    if (yieldSourceMode === 'measured') { // nothing to compute: the values come from the file
+        applyMeasuredYieldAll();
+        updateYieldDomain();
+        updateYieldReadout(selectedFeature);
+        farmLayer.changed();
+        return;
+    }
     if (!yieldState.cubeReady && yieldState.on) setYieldNote('Loading NDVI data\u2026');
     const ndviData = await loadNdviData();
     yieldState.cubeReady = true;
@@ -896,7 +1015,7 @@ async function computeYieldForLoadedFields(selectedFeature) {
     }
 }
 // Fields that load after the cube is ready (panning to new areas) get computed too.
-farmSource.on('addfeature', () => { if (yieldState.cubeReady || yieldState.on) computeYieldForLoadedFields(null).catch((e) => console.error('Yield computation failed:', e)); });
+farmSource.on('addfeature', (e) => { if (yieldSourceMode === 'measured') { applyMeasuredYield(e.feature); updateYieldDomain(); farmLayer.changed(); return; } if (yieldState.cubeReady || yieldState.on) computeYieldForLoadedFields(null).catch((e) => console.error('Yield computation failed:', e)); });
 
 function syncYieldControls() {
     const farmsOn = document.getElementById('farms-toggle').checked;
@@ -3734,7 +3853,7 @@ function computePlanting() {
     const n = Math.min(cand.length, Math.ceil(needHa / DESIGN_PIXEL_HA - 1e-9));
     const planted = new Uint8Array(d.classes.length);
     let lost = 0, total = 0;
-    const prod = (k) => (Number.isFinite(yd.raw[k]) ? Math.max(0, tonnesPerHa(yd.raw[k])) * DESIGN_PIXEL_HA : 0);
+    const prod = (k) => (Number.isFinite(yd.raw[k]) ? Math.max(0, ndviToTonnes(yd.raw[k])) * DESIGN_PIXEL_HA : 0);
     for (const k of cand) total += prod(k);
     for (let m = 0; m < n; m++) { planted[cand[m]] = 1; lost += prod(cand[m]); }
     return { planted, n, ha: n * DESIGN_PIXEL_HA, needHa, plantableHa: cand.length * DESIGN_PIXEL_HA,
@@ -4066,7 +4185,7 @@ function renderEditPanel(el, head, message) {
     }
     const ed = designState.edit, yd = designState.yield;
     let nTrees = 0, nPlantable = 0, prodTrees = 0, prodAll = 0;
-    const prod = (k) => (Number.isFinite(yd.raw[k]) ? Math.max(0, tonnesPerHa(yd.raw[k])) * DESIGN_PIXEL_HA : 0);
+    const prod = (k) => (Number.isFinite(yd.raw[k]) ? Math.max(0, ndviToTonnes(yd.raw[k])) * DESIGN_PIXEL_HA : 0);
     for (let k = 0; k < d.classes.length; k++) {
         if (d.classes[k] !== DC.PLANTABLE) continue;
         nPlantable++; prodAll += prod(k);
@@ -4766,14 +4885,29 @@ function precomputeAll() {
     return precompute.promise;
 }
 
+// Reads forest cover for any farm that has a yield but no forest cover yet, without waiting for the chart to be opened.
+// Queued behind any read already running so two passes never fetch the same farms twice.
+function prefetchForestCover() {
+    precomputeAll().then(() => {
+        const prev = precompute.forest;
+        precompute.forest = (async () => {
+            if (prev) await prev;
+            for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
+        })().catch((e) => console.error('Forest cover precompute failed:', e)).finally(() => { precompute.text = ''; });
+    }).catch((e) => console.error('Forest cover precompute failed:', e));
+}
+
 // Indicative conversion of the yield proxy (peak NDVI) to tonnes per hectare: a straight line between two points
 // (by default NDVI 0.60 = 1 t/ha to NDVI 0.95 = 5 t/ha). Not calibrated; replace with ground data later.
-function tonnesPerHa(ndvi) {
+function ndviToTonnes(ndvi) {
     const { ndviLow, ndviHigh, tLow, tHigh } = CONSTANTS;
     // The area metric is not an NDVI: stretch its range among the fields onto the same NDVI range first.
-    if (yieldMetricKey === 'area' && yieldScale.hi > yieldScale.lo) ndvi = ndviLow + (ndvi - yieldScale.lo) / (yieldScale.hi - yieldScale.lo) * (ndviHigh - ndviLow);
+    if (yieldSourceMode === 'satellite' && yieldMetricKey === 'area' && yieldScale.hi > yieldScale.lo) ndvi = ndviLow + (ndvi - yieldScale.lo) / (yieldScale.hi - yieldScale.lo) * (ndviHigh - ndviLow);
     return tLow + (tHigh - tLow) * (ndvi - ndviLow) / (ndviHigh - ndviLow);
 }
+
+// A farm's yield proxy in t/ha: a measured yield already is; a satellite value is converted.
+function tonnesPerHa(v) { return yieldSourceMode === 'measured' ? v : ndviToTonnes(v); }
 
 function yieldForestPoints(size) {
     const entry = forestByGrid[size];
@@ -4944,6 +5078,26 @@ function drawYieldChart() {
 }
 
 // Yield-vs-forest or total-production scatter (also the first half of the transition to the optimum view).
+// Least-squares fit of y = c0 + c1 x + c2 x^2 (normal equations, solved by Gaussian elimination); null if the points do not pin it down.
+function polyFit2(xs, ys) {
+    const n = xs.length;
+    let s0 = n, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0;
+    for (let i = 0; i < n; i++) {
+        const x = xs[i], y = ys[i], x2 = x * x;
+        s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2; t0 += y; t1 += x * y; t2 += x2 * y;
+    }
+    const m = [[s0, s1, s2, t0], [s1, s2, s3, t1], [s2, s3, s4, t2]];
+    for (let c = 0; c < 3; c++) {
+        let p = c;
+        for (let r = c + 1; r < 3; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r;
+        if (Math.abs(m[p][c]) < 1e-12) return null;
+        [m[c], m[p]] = [m[p], m[c]];
+        for (let r = c + 1; r < 3; r++) { const f = m[r][c] / m[c][c]; for (let k = c; k < 4; k++) m[r][k] -= f * m[c][k]; }
+    }
+    const c = [0, 0, 0];
+    for (let r = 2; r >= 0; r--) { let v = m[r][3]; for (let k = r + 1; k < 3; k++) v -= m[r][k] * c[k]; c[r] = v / m[r][r]; }
+    return c.every(Number.isFinite) ? c : null;
+}
 function drawPointsChart(cv, pointAlpha) {
     const prod = ycState.mode !== 'yield';
     const dpr = window.devicePixelRatio || 1;
@@ -5001,16 +5155,19 @@ function drawPointsChart(cv, pointAlpha) {
         }
     }
     ctx.restore();
-    // Least-squares trend line and r.
-    if (pts.length >= 3) {
-        const n = pts.length, mx = pts.reduce((a, p) => a + p.x, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
-        let sxx = 0, sxy = 0, syy = 0;
-        for (const p of pts) { sxx += (p.x - mx) ** 2; sxy += (p.x - mx) * (p.y - my); syy += (p.y - my) ** 2; }
-        if (sxx > 0 && syy > 0) {
-            const slope = sxy / sxx, icpt = my - slope * mx;
+    // Least-squares curve through the points: a second-degree polynomial (y = a + b x + c x^2), so the relationship can bend.
+    if (pts.length >= 4) {
+        const fit = polyFit2(pts.map((p) => p.x / 100), pts.map((p) => p.y));
+        if (fit) {
             const xa = Math.min(...pts.map((p) => p.x)), xb = Math.max(...pts.map((p) => p.x));
             ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 1.3;
-            ctx.beginPath(); ctx.moveTo(px(xa), py(slope * xa + icpt)); ctx.lineTo(px(xb), py(slope * xb + icpt)); ctx.stroke();
+            ctx.beginPath();
+            for (let k = 0; k <= 60; k++) {
+                const x = xa + (xb - xa) * k / 60, u = x / 100;
+                const X = px(x), Y = py(fit[0] + fit[1] * u + fit[2] * u * u);
+                if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+            }
+            ctx.stroke();
         }
     }
     if (cv !== ycCanvas) return;
@@ -5019,7 +5176,7 @@ function drawPointsChart(cv, pointAlpha) {
     const outsideN = allLoaded.filter((f) => f.get('yieldOutside')).length;
     const loaded = allLoaded.filter((f) => !f.get('yieldOutside')); // farms with NDVI pixels under them
     const noYield = loaded.filter((f) => f.get('yieldValue') === null).length;
-    document.getElementById('yc-stat-farms').textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} of ${totalFarmsInFile || loaded.length}`;
+    document.getElementById('yc-stat-farms').textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} of ${filteredFarms().length || totalFarmsInFile || loaded.length}`; // of the farms of the chosen crop
     document.getElementById('yc-stat-cells').textContent = String(ycState.cells) + (ycState.failedAreas ? ' (some areas failed)' : '');
     ycNote.textContent = '';
     // Detail stays out of the way, in the tooltip.
@@ -5027,8 +5184,8 @@ function drawPointsChart(cv, pointAlpha) {
         `${label} cells`,
         totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
         prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
-        yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
-        noYield ? `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)` : '',
+        yieldSourceMode === 'measured' ? `Yield is measured (${measuredField}), converted to metric tonnes per hectare.` : yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
+        noYield ? (yieldSourceMode === 'measured' ? `${noYield} farms have no measured yield and are not counted` : `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)`) : '',
         outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
         ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
         ycState.failedAreas ? `${ycState.failedAreas} area(s) failed: ${ycState.lastError}` : '',
@@ -5388,7 +5545,7 @@ const AGENT_TOOL_DEFS = {
     yield: { name: 'Satellite yield assessment', get msg() { return retMsg('Select the yield proxy'); },
         info: '<p><b>What it does</b> Shows the satellite record (RGB and NDVI) of the farm you click, through the growing seasons.</p><p><b>Your choice</b> Choose the metric that will be used as the yield proxy by clicking its name above the yield value (peak NDVI, average annual peak, or average annual area under the NDVI curve), then return to the agent with the return icon at the top right.</p><p><b>Navigation</b> Click a marker on the chart to see the imagery for that date, then use the <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg> and <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg> arrow keys to move backwards and forwards in time.</p>' },
     optimum: { name: 'Optimum vegetation cover', get msg() { return retMsg('Identify the optimum'); },
-        get info() { return '<p><b>What it does</b> Helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms.</p><p><b>How are the values calculated?</b> Yield is ' + yieldMetricDef().how + ', scaled to an indicative t/ha. Natural vegetation cover is the share of each grid cell that is forest (NLCD 2024). Total production per cell is its mean yield times the share left as cropland.</p><p><b>Your choice</b> Change the target and watch the values update, then return to the agent with the return icon at the top right.</p>'; } },
+        get info() { return '<p><b>What it does</b> Helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms.</p><p><b>How are the values calculated?</b> Yield is ' + (yieldSourceMode === 'measured' ? 'the measured yield of each farm (the ' + escapeHtml(String(measuredField)) + ' column), converted to metric tonnes per hectare' : yieldMetricDef().how + ', scaled to an indicative t/ha') + '. Natural vegetation cover is the share of each grid cell that is forest (NLCD 2024). Total production per cell is its mean yield times the share left as cropland.</p><p><b>Your choice</b> Change the target and watch the values update, then return to the agent with the return icon at the top right.</p>'; } },
     design: { name: 'Spatial design', get msg() { return retMsg('Finish the design'); }, info: '' },
 };
 const RETURN_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>';
@@ -5611,14 +5768,39 @@ const AGENT_TURNS = [
         id: 'yield', work: 'Choosing the yield method',
         async prepare() {
             return { html: 'There are two ways to estimate crop yield. The first is to use <b>measured yield data</b>. The second is to use <b>satellite data</b>. Which would you like to use?',
-                replies: ['Use satellite data', 'Use measured yield data'] };
+                replies: ['Use measured yield data', 'Use satellite data'] };
         },
         async apply(reply) {
-            if (reply === 'Use measured yield data') agentState.note = 'Uploading measured yield data is not built yet, so we will use satellite data.';
+            const measured = reply === 'Use measured yield data';
+            agentState.yieldSource = measured ? 'measured' : 'satellite';
+            if (!measured && yieldSourceMode === 'measured') { setYieldSource('satellite'); agentState.yieldMetric = null; }
+        },
+    },
+    {
+        // Measured yield: the agent looks through the farm file for columns that could hold the yield and offers them as choices.
+        id: 'yieldfield', work: 'Reading the farm file',
+        skip: () => agentState.yieldSource !== 'measured',
+        async prepare() {
+            const cands = measuredYieldCandidates();
+            agentState.yieldCandidates = cands.map((c) => c.name);
+            if (!cands.length) return { html: 'I looked through the columns of your farm file and could not find one that looks like a yield. I can use the satellite data instead.', replies: ['Use satellite data'] };
+            const list = cands.map((c) => `<b>${escapeHtml(c.name)}</b> (${c.n} farm${c.n === 1 ? '' : 's'} with a value)`).join(', ');
+            return { html: `I looked through the columns of your farm file and found ${cands.length === 1 ? 'one that could be' : 'these that could be'} the yield: ${list}. Which one holds the yield?`, replies: cands.map((c) => c.name) };
+        },
+        async apply(reply) {
+            if (reply === 'Use satellite data') { agentState.yieldSource = 'satellite'; return; }
+            setYieldSource('measured', reply);
+            agentSetCheck('yield-toggle', true);
+            agentSetCheck('farms-toggle', true);
+            agentState.yieldMetric = `measured yield (${reply})`;
+            const sm = measuredSummary();
+            const units = Object.entries(sm.byUnit).map(([u, n]) => `${n} in ${u}`).join(' and ');
+            agentState.note = `I put all ${sm.n} ${farmCropFilter ? escapeHtml(farmCropFilter) + ' ' : ''}yields on one scale, <b>metric tonnes per hectare</b> (${units}). They average ${sm.mean.toFixed(1)} t/ha, from ${sm.lo.toFixed(1)} to ${sm.hi.toFixed(1)}. Farms with no yield are left out.`;
         },
     },
     {
         id: 'yieldtool', work: '',
+        skip: () => agentState.yieldSource === 'measured',
         async prepare() {
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
@@ -5647,7 +5829,7 @@ const AGENT_TURNS = [
         async prepare() {
             const note = agentState.note ? agentState.note + ' ' : '';
             agentState.note = '';
-            return { html: `${note}Next I will use the <b>Optimum vegetation cover</b> tool. This tool helps identify the optimum vegetation cover to achieve the highest total production per grid cell, based on the yield assessments for all farms. Open the tool, set the value, then return to me.</div>${optimumToolCard('wait')}<div class="ag-msg" style="display:none">`, replies: [] };
+            return { html: `${note}Next I will use the <b>Optimum vegetation cover</b> tool to help identify the optimum vegetation cover to achieve the highest total production per grid cell. Open the tool, set the value, then return to me.</div>${optimumToolCard('wait')}<div class="ag-msg" style="display:none">`, replies: [] };
         },
         async apply() {},
     },
@@ -5661,7 +5843,7 @@ const AGENT_TURNS = [
     {
         id: 'rollout', work: '',
         async prepare() {
-            return { html: 'That cell is designed. <b>Rolling out the design to every other cell</b> is still to come, and it needs more work: a cell cannot be designed in isolation, because the neighbouring cells\' designs, connectivity and contiguous blocks all matter. For now I will skip it and estimate the programme from each cell\'s own target. You can still click another cell to design it too.', replies: ['Show the strategy'] };
+            return { html: 'That cell is designed. <b>Rolling out the design to every other cell</b> is still to come, and it needs more work: a cell cannot be designed in isolation, because the neighbouring cells\' designs, connectivity and contiguous blocks all matter. For now we will skip the overall design.', replies: ['Summary'] };
         },
         async apply() {},
     },
@@ -5669,14 +5851,7 @@ const AGENT_TURNS = [
         id: 'strategy', work: 'Working out the strategy',
         async prepare() {
             const e = strategyEstimate();
-            return { html: `Here is the <b>company-wide restoration strategy</b> for your supply base: bringing every cell below the ${optimumPct()}% optimum up to it. These are first estimates, using the planting cost and crop price in your assumptions, with the benefit building up over ${STRATEGY.ramp} years as the trees mature and no discounting.</div>${strategyCard(e)}`, replies: ['Publish and share'] };
-        },
-        async apply() {},
-    },
-    {
-        id: 'publish', work: '',
-        async prepare() {
-            return { html: 'The last step is to <b>publish and share</b> your proposed restoration work with the community. Restor is where you can share all of your detailed restoration projects.</div><a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a><div>', replies: [] };
+            return { html: `${strategyCard(e)}<a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a>`, replies: [] };
         },
         async apply() {},
     },
@@ -5758,8 +5933,8 @@ window.addEventListener('sotw-auth', () => { if (current_user && agentState.wait
 agentShow(0);
 // Jump straight to a step: ?step=<id> in the address, or agentJump('<id>') from the console. Every earlier step is run with
 // its usual answer, so the map and the choices are set up as if you had clicked through. Step ids: sites, crop, grid,
-// landcover, yield, yieldtool, yieldmetric, optimum, handoff, rollout, strategy, publish.
-const AGENT_DEFAULT_REPLIES = { sites: 'Use these farms', crop: 'All crops', grid: 'Go with BLM cells', landcover: 'Carry on', yield: 'Use satellite data', yieldmetric: 'Peak NDVI' };
+// landcover, yield, yieldfield, yieldtool, yieldmetric, optimum, handoff, rollout, strategy.
+const AGENT_DEFAULT_REPLIES = { sites: 'Use these farms', crop: 'All crops', grid: 'Go with BLM cells', landcover: 'Carry on', yield: 'Use satellite data', yieldfield: 'YIELD', yieldmetric: 'Peak NDVI' };
 async function agentJump(id) {
     const target = AGENT_TURNS.findIndex((t) => t.id === id);
     if (target < 0) { console.warn('Unknown step:', id, 'Steps:', AGENT_TURNS.map((t) => t.id).join(', ')); return; }
