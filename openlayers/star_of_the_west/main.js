@@ -1643,6 +1643,7 @@ function onAuthChangedRefreshFarms() {
     allFarmsPromise = null;
     everyFarmPromise = null;
     precompute.promise = null; precompute.forest = null;
+    designState.plan = null;
     document.getElementById('yield-chart-button').disabled = true;
     for (const k of Object.keys(forestByGrid)) delete forestByGrid[k];
 }
@@ -4198,6 +4199,7 @@ function renderEditPanel(el, head, message) {
     const pct = (v) => `${Math.round((v / ia.T) * 100)}%`;
     const cover = Math.round(((ia.F + treeHa) / ia.T) * 100);
     const lostPct = prodAll ? Math.round((prodTrees / prodAll) * 100) : 0;
+    designState.plan = buildDesignGeoJSON({ cover, treeHa, lostPct, target });
     const rgb = (c) => `rgb(${c.join(',')})`;
     const row = (key, swatch, label, tip) => `<div class="cd-row"${tip ? ` title="${tip}"` : ''}><button type="button" class="cd-sw cd-toggle${designState.show[key] ? ' on' : ''}" data-layer="${key}" style="--c:${swatch}" aria-label="Show ${key} on the map" aria-pressed="${designState.show[key]}"></button><span class="cd-lab">${label}</span>`;
     const num = (v) => `<span class="cd-val">${fmtHa(v)} ha</span><span class="cd-pct">${pct(v)}</span></div>`;
@@ -4266,7 +4268,9 @@ const CONSTANTS = {
 };
 function fmtMoney(v) { const a = Math.abs(v), sg = v < 0 ? '\u2212' : ''; return a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${Math.round(a / 1000)}k`; }
 
-function exportDesignGeoJSON({ cover, treeHa, lostPct, target }) {
+// The designed cell as GeoJSON: the trees to plant (merged into rows of rectangles) and the cell outline. Kept as a snapshot
+// when the Edit step is drawn, because leaving the design clears the working data.
+function buildDesignGeoJSON({ cover, treeHa, lostPct, target }) {
     const d = designState.data, ed = designState.edit;
     const [minLon, minLat, maxLon, maxLat] = d.bbox;
     const dLon = (maxLon - minLon) / d.W, dLat = (maxLat - minLat) / d.H;
@@ -4287,11 +4291,18 @@ function exportDesignGeoJSON({ cover, treeHa, lostPct, target }) {
         { type: 'Feature', properties: { kind: 'trees', cell: cell && cell.id || null, tree_ha: treeHa, forest_cover_pct: cover, target_pct: Math.round(target), plantable_yield_given_up_pct: lostPct, pixel_m: 30, land_cover_source: d.landCover && d.landCover.source, land_cover_year: d.landCover && d.landCover.year }, geometry: { type: 'MultiPolygon', coordinates: polys } },
         { type: 'Feature', properties: { kind: 'cell', cell: cell && cell.id || null }, geometry: { type: 'Polygon', coordinates: [cellState.ring] } },
     ] };
+    return { gj, name: `design_${cell && cell.id || 'cell'}.geojson` };
+}
+// Downloads the last designed cell (the geospatial plan); false if no cell has been designed yet.
+function downloadPlanGeoJSON() {
+    const p = designState.plan;
+    if (!p) return false;
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(gj)], { type: 'application/geo+json' }));
-    a.download = `design_${cell && cell.id || 'cell'}.geojson`;
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(p.gj)], { type: 'application/geo+json' }));
+    a.download = p.name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return true;
 }
 
 // Painting on the map while the Edit step is open (drag-pan is suspended; hold the pointer down and move).
@@ -5482,7 +5493,8 @@ function agentRender(q) {
     agentUi.thread.innerHTML = `<div class="ag-msg">${q.html}</div>`;
     agentUi.replies.innerHTML = (q.replies || []).map((r, k) => `<button type="button" data-k="${k}">${escapeHtml(r)}</button>`).join('');
     agentUi.replies.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => agentAnswer(q.replies[Number(b.dataset.k)], q)));
-    agentUi.past.innerHTML = agentState.hist.length
+    agentUi.panel.classList.toggle('final', !!q.final); // the summary is the end of the process: the decision chips give way to a recap
+    agentUi.past.innerHTML = agentState.hist.length && !q.final
         ? 'Decisions so far ' + agentState.hist.map((h, k) => h.tool
             ? `<button type="button" class="chip tool" data-tool="${h.tool}" data-k="${k}" title="Open this tool again">${AGENT_TOOL_ICON}${escapeHtml(h.reply)}</button>`
             : `<button type="button" class="chip" data-k="${k}" title="Go back to this question">${escapeHtml(h.reply)}</button>`).join('')
@@ -5680,20 +5692,89 @@ function strategyEstimate() {
     }
     return { cells, total: all.length, treeHa, cost, annual, net, payback, benefit: cum };
 }
+// Natural capital benefits that are not quantified yet, shown as icons (24 px stroke icons).
+const NATURAL_CAPITAL = [
+    ['Nature positive', '<path d="M5 21c0-9 5-15 15-16 0 10-6 15-15 16z"/><path d="M5 21c3-5 6-8 10-10"/>'],
+    ['Pollination', '<circle cx="12" cy="12" r="2.5"/><path d="M12 9.5c-2-3-1-6 0-7 1 1 2 4 0 7zM12 14.5c2 3 1 6 0 7-1-1-2-4 0-7zM9.5 12c-3 2-6 1-7 0 1-1 4-2 7 0zM14.5 12c3-2 6-1 7 0-1 1-4 2-7 0z"/>'],
+    ['Water security', '<path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/>'],
+    ['Food security', '<path d="M12 21V8"/><path d="M12 8c-3 0-4-2-4-4 3 0 4 2 4 4zM12 8c3 0 4-2 4-4-3 0-4 2-4 4zM12 13c-3 0-4-2-4-4 3 0 4 2 4 4zM12 13c3 0 4-2 4-4-3 0-4 2-4 4zM12 18c-3 0-4-2-4-4 3 0 4 2 4 4zM12 18c3 0 4-2 4-4-3 0-4 2-4 4z"/>'],
+    ['Climate', '<path d="M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5 4.5 4.5 0 0 1 17 18H7z"/>'],
+    ['Soil health', '<path d="M12 21v-7"/><path d="M12 14c-3 0-5-2-5-5 3 0 5 2 5 5zM12 14c3 0 5-2 5-5-3 0-5 2-5 5z"/><path d="M4 21h16"/>'],
+];
+// The summary step: a financial summary, natural capital (not quantified yet) and the publish-and-share link, as plain sections.
+document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-plan-download]');
+    if (!b) return;
+    const note = b.closest('.ag-sec').querySelector('[data-plan-note]');
+    const ok = downloadPlanGeoJSON();
+    if (note) { note.hidden = ok; note.textContent = ok ? '' : 'There is no spatial design to download yet. Design a cell first.'; }
+});
+// The summary banner and a plain-words recap of everything decided on the way here.
+function agentRecap() {
+    const b = (t) => `<b>${t}</b>`;
+    const st = agentState.sites;
+    const farms = st ? `${b(st.n.toLocaleString('en-US') + ' farms')} that supply the Star of the West mill` : 'the farms that supply the Star of the West mill';
+    const crop = farmCropFilter ? `filtered to ${b(escapeHtml(farmCropFilter.toLowerCase()))}` : `with ${b('all crops')}`;
+    const yieldBy = yieldSourceMode === 'measured' ? `${b('measured yield')} (the ${escapeHtml(String(measuredField))} column, in metric tonnes per hectare)` : `the ${b('satellite yield assessment')} (${escapeHtml(yieldMetricDef().chip)})`;
+    const cells = cellGroups(gridSizeMeters || SECTION_M).size;
+    const grid = gridSizeMeters === SECTION_M || !gridSizeMeters ? 'BLM squares' : `${gridSizeMeters / 1000} km squares`;
+    const design = designState.plan ? `I then designed the planting for one of the ${cells ? b(cells) + ' ' : ''}grid cells` : 'No grid cell has been designed yet';
+    return `<div class="ag-banner"><b>Summary</b><button type="button" data-summary-back title="Go back to the previous step">&lsaquo; Back</button></div>`
+        + `<p class="ag-recap">I used ${farms}, ${crop}, grouped into ${b(grid)}, and measured yield with ${yieldBy}. `
+        + `The optimum forest cover came out at ${b(optimumPct() + '%')}. ${design}. Here are the financial and ecosystem services aspects.</p>`;
+}
+document.addEventListener('click', (ev) => {
+    if (!(ev.target.closest && ev.target.closest('[data-summary-back]')) || agentState.busy) return;
+    const k = agentState.hist.findIndex((h) => h.id === 'rollout'); // the step where Summary was chosen
+    if (k >= 0) agentState.hist = agentState.hist.slice(0, k);
+    agentShow(AGENT_TURNS.findIndex((t) => t.id === 'rollout'));
+});
+const ICON_PDF = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="M9 17v-4h1.2a1.2 1.2 0 0 1 0 2.4H9"/><path d="M13.5 17v-4h1a1.5 1.5 0 0 1 1.5 1.5v1a1.5 1.5 0 0 1-1.5 1.5z"/></svg>';
+const ICON_MAP = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z"/><path d="M9 4v13"/><path d="M15 7v13"/></svg>';
+// The Restor logo already in the sign-in screen, scaled for the summary footer.
+function restorLogoSvg() {
+    const src = document.querySelector('#login-gate .gate-logo');
+    if (!src) return '';
+    const c = src.cloneNode(true);
+    c.setAttribute('width', '38'); c.setAttribute('height', '23'); c.setAttribute('class', 'ag-logo');
+    return c.outerHTML;
+}
+// The full report as a PDF: the summary is laid out in a hidden frame and the browser's own print dialog ("Save as PDF") opens.
+function downloadReportPDF() {
+    const recap = document.querySelector('.ag-recap'), secs = [...document.querySelectorAll('#agent-thread .ag-sec')];
+    if (!recap || !secs.length) return;
+    const body = secs.map((sec) => { const c = sec.cloneNode(true); c.querySelectorAll('.ag-actions, [data-plan-note]').forEach((n) => n.remove()); return c.outerHTML; }).join('');
+    const css = 'body{font:13px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#333;margin:32px;max-width:680px}h1{font-size:20px;margin:0 0 2px;color:#1f4d38}.d{color:#888;font-size:12px;margin-bottom:16px}'
+        + '.ag-sec{padding:14px 0;border-top:1px solid #e4e4e4}.ag-sec-h{margin-bottom:8px;color:#666;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}'
+        + '.ag-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px}.ag-stat span{display:block;color:#999;font-size:10px;text-transform:uppercase;letter-spacing:.04em}.ag-stat b{font-size:18px;color:#222}.ag-stat i{display:block;font-size:11px;font-style:normal;color:#999}'
+        + '.ag-nc{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px}.ag-nc>div{display:flex;align-items:center;gap:8px}.ag-nc svg{color:#2e6b4f}.ag-sec-n{margin-top:8px;font-size:12px;color:#999}'
+        + '.ag-logo{height:34px;width:auto;color:#2c4a6e;margin-top:18px;display:block}p{margin:0 0 8px}';
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Star of the West restoration summary</title><style>${css}</style></head><body>`
+        + `<h1>Restoration strategy summary</h1><div class="d">Star of the West, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</div>`
+        + `<p>${recap.innerHTML}</p>${body}${restorLogoSvg()}</body></html>`;
+    const fr = document.createElement('iframe');
+    fr.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
+    fr.onload = () => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 60000); };
+    fr.srcdoc = html;
+    document.body.appendChild(fr);
+}
+document.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('[data-report-pdf]')) downloadReportPDF(); });
 function strategyCard(e) {
-    const W = 300, H = 92, L = 6, R = 6, T = 10, B = 16;
-    const lo = Math.min(...e.net), hi = Math.max(...e.net, 0), span = hi - lo || 1;
-    const x = (t) => L + (W - L - R) * t / STRATEGY.years, y = (v) => T + (H - T - B) * (1 - (v - lo) / span);
-    const line = e.net.map((v, t) => `${t ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
     const stat = (k, v, sub) => `<div class="ag-stat"><span>${k}</span><b>${v}</b>${sub ? `<i>${sub}</i>` : ''}</div>`;
-    return `<div class="ag-sum"><div class="ag-sum-h">Company-wide restoration strategy</div><div class="ag-stats">`
-        + stat('Cells to restore', `${e.cells} of ${e.total}`) + stat('Trees to plant', `${fmtHa(e.treeHa)} ha`)
-        + stat('Total investment', fmtMoney(e.cost)) + stat('Benefit a year', fmtMoney(e.annual), 'once trees mature')
-        + '</div><div class="ag-sum-t">Net benefit through time</div>'
-        + `<svg viewBox="0 0 ${W} ${H}" class="ag-sum-chart" role="img" aria-label="Cumulative net benefit over ${STRATEGY.years} years"><line x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#bbb" stroke-dasharray="3,3"/><path d="${line}" fill="none" stroke="#2e6b4f" stroke-width="2"/>`
-        + (e.payback ? `<circle cx="${x(e.payback).toFixed(1)}" cy="${y(0).toFixed(1)}" r="3.5" fill="#2e6b4f"/>` : '')
-        + `<text x="${L}" y="${H - 3}" font-size="10" fill="#888">Year 0</text><text x="${W - R}" y="${H - 3}" font-size="10" fill="#888" text-anchor="end">Year ${STRATEGY.years}</text></svg>`
-        + `<div class="ag-sum-f">${e.payback ? `Pays back in year <b>${e.payback}</b>. ` : 'Does not pay back within the period. '}Over ${STRATEGY.years} years the benefit is <b>${fmtMoney(e.benefit)}</b>, ${e.cost > 0 ? `<b>${(e.benefit / e.cost).toFixed(1)}</b> times the investment` : 'with no investment needed'}.</div></div>`;
+    const roi = e.cost > 0 ? `${Math.round((e.benefit - e.cost) / e.cost * 100).toLocaleString('en-US')}%` : 'n/a';
+    return `<div class="ag-sec"><div class="ag-sec-h">Financial summary</div><div class="ag-stats">`
+        + stat('Area to restore', `${fmtHa(e.treeHa)} ha`) + stat('Investment', fmtMoney(e.cost))
+        + stat('Benefit a year', fmtMoney(e.annual), 'once trees mature') + stat(`ROI, ${STRATEGY.years} years`, roi)
+        + '</div></div>'
+        + '<div class="ag-sec"><div class="ag-sec-h">Ecosystem services</div><div class="ag-nc">'
+        + NATURAL_CAPITAL.map(([name, svg]) => `<div><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${name}</div>`).join('')
+        + '</div><div class="ag-sec-n">Not yet quantified. We\'re working on ways to measure and value them.</div></div>'
+        + '<div class="ag-sec"><div class="ag-sec-h">Publish and share</div><div class="ag-sec-p">Publish and share your restoration projects on restor.eco. You can also track progress through time.</div>'
+        + `<div class="ag-actions"><div class="ag-acts-l">`
+        + `<button type="button" class="ag-ib" data-report-pdf title="Download the full report (PDF)" aria-label="Download the full report as a PDF">${ICON_PDF}</button>`
+        + `<button type="button" class="ag-ib" data-plan-download title="Download the geospatial plan (GeoJSON)" aria-label="Download the geospatial plan as GeoJSON">${ICON_MAP}</button></div>`
+        + `<div class="ag-acts-r">${restorLogoSvg()}<a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a></div></div>`
+        + '<div class="ag-sec-n" data-plan-note hidden></div></div>';
 }
 const AGENT_TURNS = [
     {
@@ -5844,7 +5925,7 @@ const AGENT_TURNS = [
     {
         id: 'rollout', work: '',
         async prepare() {
-            return { html: 'That cell is designed. <b>Rolling out the design to every other cell</b> is still to come, and it needs more work: a cell cannot be designed in isolation, because the neighbouring cells\' designs, connectivity and contiguous blocks all matter. For now we will skip the overall design.', replies: ['Summary'] };
+            return { html: 'That cell is designed. <b>Rolling out the design to every other cell</b> is still to come, and it needs more work: a cell cannot be designed in isolation, because the neighbouring cells\' designs, connectivity and contiguous blocks all matter. For now we will skip the overall design and move to the summary.', replies: ['Summary'] };
         },
         async apply() {},
     },
@@ -5852,7 +5933,7 @@ const AGENT_TURNS = [
         id: 'strategy', work: 'Working out the strategy',
         async prepare() {
             const e = strategyEstimate();
-            return { html: `${strategyCard(e)}<a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a>`, replies: [] };
+            return { html: agentRecap() + strategyCard(e), replies: [], final: true };
         },
         async apply() {},
     },
