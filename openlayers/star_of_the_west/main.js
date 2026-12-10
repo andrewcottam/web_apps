@@ -5050,7 +5050,7 @@ function drawOptimumChart(cv = ycCanvas) {
         ctx.textAlign = 'right'; ctx.fillText(String(y), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 13);
+    ctx.fillText('Natural vegetation cover (%)', L + (cssW - L - R) / 2, cssH - 13);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText('Total production (relative)', 0, 0); ctx.restore();
     // Zones either side of the optimum, in the same colours as the reforestation layer on the map:
@@ -5144,7 +5144,7 @@ function drawPointsChart(cv, pointAlpha) {
         ctx.textAlign = 'right'; ctx.fillText(y.toFixed(decimals), L - 6, py(y) + 4);
     }
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
-    ctx.fillText(`Natural vegetation cover (%), ${landCoverLabel()}`, L + (cssW - L - R) / 2, cssH - 13);
+    ctx.fillText('Natural vegetation cover (%)', L + (cssW - L - R) / 2, cssH - 13);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText(prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
     ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
@@ -5603,6 +5603,7 @@ function agentToolDecide(id) {
         reply = `Yield proxy: ${yieldMetricDef().chip}`;
     } else if (id === 'optimum') {
         document.getElementById('yield-chart-close').click();
+        agentSetCheck('yield-toggle', false); // back from the tool: the farm boundaries lose their yield colours
         if (AGENT_TURNS[agentState.i].id === AGENT_TOOL_TURN[id]) agentSetRadio('reforest-toggle');
         reply = `${optimumPct()}% target`;
     } else if (id === 'design') {
@@ -5622,7 +5623,7 @@ function agentToolReturn(id) {
     if (agentState.busy) return;
     agentState.reopenYield = false;
     if (id === 'yield') clearSelection();
-    else if (id === 'optimum') document.getElementById('yield-chart-close').click();
+    else if (id === 'optimum') { document.getElementById('yield-chart-close').click(); agentSetCheck('yield-toggle', false); }
     else if (id === 'design') clearGridCell(true);
     syncToolRunning();
     agentShow(agentState.i);
