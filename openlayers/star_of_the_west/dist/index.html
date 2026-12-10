@@ -393,13 +393,18 @@
     .ol-zoom-farms button { display: flex; align-items: center; justify-content: center; margin: 1px; }
     #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
     #grid-selector .lb-section + .lb-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid #eee; }
-    #grid-selector .lb-layer { display: grid; grid-template-columns: 1fr 64px 32px; align-items: center; column-gap: 8px; min-height: 22px; }
+    #grid-selector .lb-layer { display: grid; grid-template-columns: 1fr 64px 32px 18px; align-items: center; column-gap: 8px; min-height: 22px; }
     #grid-selector .lb-layer label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font-weight: 400; color: #333; padding: 0; }
     #grid-selector .lb-layer input[type="range"] { width: 64px; margin: 0; }
-    #grid-selector .lb-layer:not(:has(label input:checked)) > input[type="range"], #grid-selector .lb-layer:not(:has(label input:checked)) > .lb-pct { visibility: hidden; } /* sliders only show while the layer is on */
+    #grid-selector .lb-layer:not(:has(label input:checked)) > input[type="range"], #grid-selector .lb-layer:not(:has(label input:checked)) > .lb-pct { opacity: 0.45; } /* sliders stay visible while a layer is off, but dimmed */
     #grid-selector .lb-pct { text-align: right; color: #888; font-size: 11px; }
     #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #555; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
     #grid-selector .lb-sub { padding: 3px 0 2px 22px; }
+    #grid-selector .lb-exp { width: 18px; height: 18px; padding: 0; border: 0; background: none; color: #777; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+    #grid-selector .lb-exp:hover { background: #eee; color: #333; }
+    #grid-selector .lb-exp svg { transition: transform 0.15s; transform: rotate(-90deg); }
+    #grid-selector .lb-section.open .lb-exp svg { transform: none; }
+    #grid-selector .lb-section:not(.open) .lb-sub { display: none !important; } /* everything beneath a layer starts collapsed */
     #grid-selector #lb-nlcd { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; padding-left: 0; }
     #grid-selector #lb-nlcd > .lb-row:first-child { grid-column: 1 / -1; }
     #grid-selector #lb-nlcd[hidden] { display: none; }
@@ -976,7 +981,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-YVLQQUMC.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-noRkZoK_.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -988,20 +993,20 @@
   <div id="grid-selector">
     <div class="lb-title"><span>Layers</span><button type="button" id="lb-close" title="Close" aria-label="Close layers">&times;</button></div>
     <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="basemap-toggle" checked> Base map</label>
+        <input type="range" id="basemap-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Base map opacity"><span class="lb-pct"><span id="basemap-opacity-value">100</span>%</span></div>
+    </div>
+    <div class="lb-section">
       <div class="lb-layer"><label><input type="checkbox" id="farms-toggle" checked> Farm boundaries</label>
-        <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span></div>
+        <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="farms-note" hidden>Sign in (top right) to see these</div>
       <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select>
         <div id="lb-yield-row"><label class="lb-row"><input type="checkbox" id="lb-yield" disabled> Colour by yield</label>
         <span id="lb-yield-legend" hidden><span class="lb-ramp"></span><span class="lb-ramp-l">low to high</span></span></div></div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="cube-extent-toggle"> Satellite data extent</label>
-        <input type="range" id="cube-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Satellite data extent opacity"><span class="lb-pct"><span id="cube-opacity-value">100</span>%</span></div>
-    </div>
-    <div class="lb-section">
       <div class="lb-layer"><label><input type="checkbox" id="lb-grid"> Grid cells</label>
-        <input type="range" id="grid-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Grid cells opacity"><span class="lb-pct"><span id="grid-opacity-value">100</span>%</span></div>
+        <input type="range" id="grid-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Grid cells opacity"><span class="lb-pct"><span id="grid-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="lb-grid-sub" class="lb-sub">
         <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover (% of cell)</label>
         <label class="lb-row"><input type="checkbox" id="lb-reforest"> Reforestation target</label>
@@ -1010,7 +1015,7 @@
     </div>
     <div class="lb-section">
       <div class="lb-layer"><label><input type="checkbox" id="nlcd-toggle"> Land cover (2024)</label>
-        <input type="range" id="nlcd-opacity" class="ndvi-settings-slim" min="0" max="100" value="75" aria-label="Land cover opacity"><span class="lb-pct"><span id="nlcd-opacity-value">75</span>%</span></div>
+        <input type="range" id="nlcd-opacity" class="ndvi-settings-slim" min="0" max="100" value="75" aria-label="Land cover opacity"><span class="lb-pct"><span id="nlcd-opacity-value">75</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="lb-nlcd" class="lb-sub">
         <label class="lb-row"><input type="checkbox" id="nlcd-all" checked> All classes</label>
         <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="0" checked><span class="lb-sw" style="background:rgb(71, 107, 160)"></span>Open water</label>
@@ -1030,6 +1035,10 @@
         <label class="lb-row lb-class"><input type="checkbox" class="nlcd-class" data-i="14" checked><span class="lb-sw" style="background:rgb(112, 163, 186)"></span>Emergent wetlands</label>
       </div>
       <div id="lb-esri" class="lb-sub" hidden></div>
+    </div>
+    <div class="lb-section">
+      <div class="lb-layer"><label><input type="checkbox" id="cube-extent-toggle"> Satellite data extent</label>
+        <input type="range" id="cube-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Satellite data extent opacity"><span class="lb-pct"><span id="cube-opacity-value">100</span>%</span></div>
     </div>
     <div id="agent-hidden" hidden>
       <button type="button" id="yield-chart-button" disabled title="Yield, total production and the optimum natural vegetation cover (available once the analysis has finished)">Optimizer</button>
@@ -1271,8 +1280,8 @@
       <div class="ndvi-settings-group dim-group">
         <div class="ndvi-settings-label">Base map transparency</div>
         <label class="ndvi-settings-row" title="Make the satellite imagery more transparent to see the data layers more clearly">
-          <input type="range" id="ndvi-settings-base" class="ndvi-settings-slim" min="0" max="100" value="15">
-          <span><span id="ndvi-settings-base-value">15</span>%</span>
+          <input type="range" id="ndvi-settings-base" class="ndvi-settings-slim" min="0" max="100" value="0">
+          <span><span id="ndvi-settings-base-value">0</span>%</span>
         </label>
       </div>
       </div>

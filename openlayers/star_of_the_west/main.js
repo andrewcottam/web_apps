@@ -1542,7 +1542,6 @@ function syncGridSection() {
     document.getElementById('lb-forest').checked = on && checked('forest-cells-toggle');
     document.getElementById('lb-reforest').checked = on && checked('reforest-toggle');
     document.getElementById('lb-forest').disabled = document.getElementById('lb-reforest').disabled = !on;
-    document.getElementById('lb-grid-sub').hidden = !on; // the tray opens when grid cells are on
     document.getElementById('lb-reforest-legend').hidden = !(on && checked('reforest-toggle'));
 }
 document.getElementById('lb-grid').addEventListener('change', (event) => {
@@ -1594,16 +1593,17 @@ document.querySelector('#grid-slider .gs-labels button[data-i="0"]').classList.a
 // Basemap — MapTiler's satellite imagery style, same API key already used by the
 // other openlayers apps in this repo.
 const styleJson = 'https://api.maptiler.com/maps/satellite/style.json?key=67VOA297U9cciigsJVvm';
-let basemapOpacity = 0.85;
+let basemapOpacity = 1, basemapOn = true; // basemapOpacity is the Layers panel setting
+let basemapToolOpacity = null; // set from the settings in the spatial design / satellite yield box; only applies while that box is open
 // Every layer below the overlays' z-index is basemap: the transparency slider in the settings fades them all.
 function applyBasemapOpacity() {
-    map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOpacity); });
+    map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOn ? (basemapToolOpacity === null ? basemapOpacity : basemapToolOpacity) : 0); });
 }
 apply(map, styleJson).then(applyBasemapOpacity).catch(() => {});
 // The style's own layers can reset their opacity as the zoom changes (so a zoom to another cell showed the base map in
 // full again): put the slider's setting back whenever the resolution or the view settles.
-map.getView().on('change:resolution', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
-map.on('moveend', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
+map.getView().on('change:resolution', () => { if (basemapOpacity !== 1 || basemapToolOpacity !== null) applyBasemapOpacity(); });
+map.on('moveend', () => { if (basemapOpacity !== 1 || basemapToolOpacity !== null) applyBasemapOpacity(); });
 
 // Keep the URL's lat/lon/zoom in sync with the current view, mirroring vector_tiles.
 let urlSyncTimeout = null;
@@ -1675,10 +1675,12 @@ function onSignedOut() {
         agentState.i = 0; agentState.hist = []; agentState.sites = null; agentState.yieldMetric = null; agentState.note = ''; agentState.busy = false;
         agentState.panelTool = null; agentState.dialogTool = null; agentState.reopenYield = false;
         // Transparency settings go back to their defaults for the next sign-in (otherwise a base map left fully transparent stays that way).
-        for (const id of ['ndvi-settings-base', 'ndvi-settings-layers', 'ndvi-settings-dim']) {
+        for (const id of ['basemap-opacity', 'ndvi-settings-layers', 'ndvi-settings-dim']) {
             const slider = document.getElementById(id);
             if (slider && slider.value !== slider.defaultValue) { slider.value = slider.defaultValue; slider.dispatchEvent(new Event('input', { bubbles: true })); }
         }
+        const bm = document.getElementById('basemap-toggle');
+        if (bm && !bm.checked) { bm.checked = true; bm.dispatchEvent(new Event('change', { bubbles: true })); }
         agentShow(0);
     } catch (e) { console.error('Sign-out cleanup failed:', e); }
 }
@@ -4561,9 +4563,28 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ndvi-settings-base').addEventListener('input', (event) => {
         const pct = Number(event.target.value);
         document.getElementById('ndvi-settings-base-value').textContent = pct;
-        basemapOpacity = 1 - pct / 100;
+        basemapToolOpacity = 1 - pct / 100; // only for as long as the tool box is open; the Layers panel setting is untouched
         applyBasemapOpacity();
     });
+    document.getElementById('basemap-opacity').addEventListener('input', (event) => {
+        basemapOpacity = Number(event.target.value) / 100;
+        document.getElementById('basemap-opacity-value').textContent = event.target.value;
+        applyBasemapOpacity();
+    });
+    // The tool box starts from the Layers panel setting and, when it is closed, the base map goes back to that setting.
+    const ndviPanelEl = document.getElementById('ndvi-panel');
+    let ndviWasOpen = false;
+    new MutationObserver(() => {
+        const open = ndviPanelEl.classList.contains('visible');
+        if (open === ndviWasOpen) return;
+        ndviWasOpen = open;
+        basemapToolOpacity = null;
+        const t = Math.round((1 - basemapOpacity) * 100);
+        document.getElementById('ndvi-settings-base').value = t;
+        document.getElementById('ndvi-settings-base-value').textContent = t;
+        applyBasemapOpacity();
+    }).observe(ndviPanelEl, { attributes: true, attributeFilter: ['class'] });
+    document.getElementById('basemap-toggle').addEventListener('change', (event) => { basemapOn = event.target.checked; applyBasemapOpacity(); });
     // Clicking a slider's value resets it to its default (the markup's value attribute).
     for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-base', 'ndvi-settings-base-value'], ['ndvi-settings-layers', 'ndvi-settings-layers-value']]) {
         const slider = document.getElementById(sliderId), valueEl = document.getElementById(valueId);
@@ -6075,16 +6096,26 @@ document.getElementById('agent-form').addEventListener('submit', (event) => {
 // The layers box shows the crop choice only while farm boundaries are on, and the forest-only and opacity
 // controls only while the land cover layer is on.
 function syncLayersBox() {
-    document.getElementById('lb-crop').hidden = !document.getElementById('farms-toggle').checked;
-    const lcOn = document.getElementById('nlcd-toggle').checked;
-    document.getElementById('lb-nlcd').hidden = !lcOn || nlcdFallback;
-    document.getElementById('lb-esri').hidden = !lcOn || !nlcdFallback;
+    document.getElementById('lb-nlcd').hidden = nlcdFallback;
+    document.getElementById('lb-esri').hidden = !nlcdFallback;
 }
 ['farms-toggle', 'nlcd-toggle'].forEach((id) => document.getElementById(id).addEventListener('change', syncLayersBox));
 syncLayersBox();
+// Layers with items beneath them have an expand/collapse arrow; everything starts collapsed each time the panel opens.
+function collapseLayerSections() {
+    for (const sec of document.querySelectorAll('#grid-selector .lb-section.open')) { sec.classList.remove('open'); const b = sec.querySelector('.lb-exp'); if (b) { b.setAttribute('aria-expanded', 'false'); b.title = 'Show the items beneath this layer'; } }
+}
+document.getElementById('grid-selector').addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.lb-exp');
+    if (!b) return;
+    const open = b.closest('.lb-section').classList.toggle('open');
+    b.setAttribute('aria-expanded', String(open));
+    b.title = open ? 'Hide the items beneath this layer' : 'Show the items beneath this layer';
+});
 document.getElementById('lb-close').addEventListener('click', () => { document.getElementById('grid-selector').classList.remove('open'); document.getElementById('agent-layers').setAttribute('aria-expanded', 'false'); });
 document.getElementById('agent-layers').addEventListener('click', (event) => {
     const open = document.getElementById('grid-selector').classList.toggle('open');
+    if (open) collapseLayerSections();
     event.currentTarget.setAttribute('aria-expanded', String(open));
 });
 document.getElementById('agent-collapse').addEventListener('click', (event) => {
