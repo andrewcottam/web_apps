@@ -4233,6 +4233,7 @@ function renderEditPanel(el, head, message) {
     const gainT = prodAll * gainPct / 100;
     const sgn = (v) => (v >= 0 ? '+' : '\u2212');
     const benefit = gainT * CONSTANTS.cropPrice;
+    designState.result = { treeHa, cost, annual: benefit }; // read by the summary step
     const costBenefit = `<span class="cd-cbi"><span class="cd-cbl">Cost</span><b>${fmtMoney(cost)}</b><span class="cd-cbs">(${fmtHa(treeHa)} ha)</span></span><span class="cd-cbi"><span class="cd-cbl">Benefit</span><b>${fmtMoney(benefit)} a year</b><span class="cd-cbs">(${sgn(gainT)}${fmtHa(Math.abs(gainT))} t)</span></span>`;
     const tools = `<div class="cd-row cd-row-sep cd-tools">${seg('mode', 'add', 'add', ed.mode === 'add', 'Add trees')}${seg('mode', 'remove', 'remove', ed.mode === 'remove', 'Remove trees')}<span class="cd-tools-gap"></span>${seg('brush', '0', 0, ed.brush === 0, 'Small brush')}${seg('brush', '1', 1, ed.brush === 1, 'Medium brush')}${seg('brush', '2', 2, ed.brush === 2, 'Large brush')}<span class="cd-tools-gap"></span>${seg('reset', '1', 'reset', false, 'Rub out my edits: back to the reforestation and shelter belts plan')}</div>`;
     const help = `<p><b>Cost</b> About $${CONSTANTS.plantingCost.toLocaleString('en-US')} per hectare for seedlings, planting and early care, times the hectares of trees. This is an assumed figure; change it under Assumptions in your account.</p>`
@@ -5789,14 +5790,16 @@ document.addEventListener('click', (ev) => {
 function agentRecap() {
     const b = (t) => `<b>${t}</b>`;
     const st = agentState.sites;
-    const farms = st ? `${b(st.n.toLocaleString('en-US') + ' farms')} that supply the Star of the West mill` : 'the farms that supply the Star of the West mill';
-    const crop = farmCropFilter ? `filtered to ${b(escapeHtml(farmCropFilter.toLowerCase()))}` : `with ${b('all crops')}`;
+    const nCrop = farmCropFilter ? filteredFarms().length : 0;
+    const farms = farmCropFilter ? `${b(nCrop.toLocaleString('en-US') + ' ' + escapeHtml(farmCropFilter.toLowerCase()) + ' farms')} that supply the Star of the West mill`
+        : st ? `${b(st.n.toLocaleString('en-US') + ' farms')} that supply the Star of the West mill` : 'the farms that supply the Star of the West mill';
+    const crop = farmCropFilter ? '' : `, with ${b('all crops')}`;
     const yieldBy = yieldSourceMode === 'measured' ? `${b('measured yield')} (the ${escapeHtml(String(measuredField))} column, in metric tonnes per hectare)` : `the ${b('satellite yield assessment')} (${escapeHtml(yieldMetricDef().chip)})`;
     const cells = cellGroups(gridSizeMeters || SECTION_M).size;
     const grid = gridSizeMeters === SECTION_M || !gridSizeMeters ? 'BLM squares' : `${gridSizeMeters / 1000} km squares`;
     const design = designState.plan ? `I then designed the planting for one of the ${cells ? b(cells) + ' ' : ''}grid cells` : 'No grid cell has been designed yet';
     return `<div class="ag-banner"><b>Summary</b><button type="button" data-summary-back title="Go back to the previous step">&lsaquo; Back</button></div>`
-        + `<p class="ag-recap">I used ${farms}, ${crop}, grouped into ${b(grid)}, and measured yield with ${yieldBy}. `
+        + `<p class="ag-recap">I used ${farms}${crop}, grouped into ${b(grid)}, and measured yield with ${yieldBy}. `
         + `The optimum forest cover came out at ${b(optimumPct() + '%')}. ${design}.</p>`;
 }
 document.addEventListener('click', (ev) => {
@@ -5839,7 +5842,7 @@ function strategyCard(e) {
     const stat = (k, v, sub) => `<div class="ag-stat"><span>${k}</span><b>${v}</b>${sub ? `<i>${sub}</i>` : ''}</div>`;
     const roi = e.cost > 0 ? `${Math.round((e.benefit - e.cost) / e.cost * 100).toLocaleString('en-US')}%` : 'n/a';
     return `<div class="ag-sec"><div class="ag-sec-h">Financial summary</div><div class="ag-stats">`
-        + stat('Area to restore', `${fmtHa(e.treeHa)} ha`) + stat('Investment', fmtMoney(e.cost))
+        + stat('Area to restore', `${fmtHa(e.treeHa)} ha`, designState.plan ? 'designed cell' : '') + stat('Investment', fmtMoney(e.cost))
         + stat('Benefit a year', fmtMoney(e.annual), 'once trees mature') + stat(`ROI, ${STRATEGY.years} years`, roi)
         + '</div></div>'
         + '<div class="ag-sec"><div class="ag-sec-h">Ecosystem services</div><div class="ag-nc">'
@@ -5994,7 +5997,7 @@ const AGENT_TURNS = [
     {
         id: 'handoff', work: '',
         async prepare() {
-            return { html: `The cells are now coloured by how much forest they need to reach the target: <b>green cells need more forest</b>, orange ones have too much. For each cell I will use the <b>spatial design</b> tool, which places the trees and shelter belts. <b>Click a cell</b> to start.</div>${designToolCard()}`, replies: [] };
+            return { html: `The cells are now coloured by how much forest they need to reach the target: <b>green cells need more forest</b>, orange ones have too much. For each cell I will use the <b>Spatial Design</b> tool, which places the trees and shelter belts. Click a cell to start.</div>${designToolCard()}`, replies: [] };
         },
         async apply() {},
     },
@@ -6008,8 +6011,10 @@ const AGENT_TURNS = [
     {
         id: 'strategy', work: 'Working out the strategy',
         async prepare() {
-            const e = strategyEstimate();
-            return { html: agentRecap() + strategyCard(e), replies: [], final: true };
+            const r = designState.result || { treeHa: 0, cost: 0, annual: 0 }; // the cell that was designed (not an estimate for every cell)
+            let cum = 0;
+            for (let t = 1; t <= STRATEGY.years; t++) cum += r.annual * Math.min(1, t / STRATEGY.ramp);
+            return { html: agentRecap() + strategyCard({ ...r, benefit: cum }), replies: [], final: true };
         },
         async apply() {},
     },
