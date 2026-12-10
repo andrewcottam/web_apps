@@ -4268,30 +4268,105 @@ const CONSTANTS = {
 };
 function fmtMoney(v) { const a = Math.abs(v), sg = v < 0 ? '\u2212' : ''; return a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${Math.round(a / 1000)}k`; }
 
-// The designed cell as GeoJSON: the trees to plant (merged into rows of rectangles) and the cell outline. Kept as a snapshot
-// when the Edit step is drawn, because leaving the design clears the working data.
+// Raster to vector for the designed trees: every connected block of tree pixels becomes one polygon (outer ring plus holes),
+// traced along the pixel edges, then straightened with Douglas-Peucker. Coordinates are pixel-grid vertices (x right, y down).
+function traceTreeBlocks(trees, W, H, tolerance) {
+    const has = (i, j) => i >= 0 && j >= 0 && i < W && j < H && trees[j * W + i] === 1;
+    const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1]; // heading +x, +y, -x, -y; a right turn is d + 1 (y is down)
+    const V = W + 1;
+    const out = new globalThis.Map(); // start vertex -> [edge ids]
+    const edges = []; // [x0, y0, dir, used]
+    const add = (x, y, d) => { const id = edges.length; edges.push([x, y, d, false]); const k = y * V + x; (out.get(k) || out.set(k, []).get(k)).push(id); };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        if (!has(i, j)) continue;
+        if (!has(i, j - 1)) add(i, j, 0);         // top edge, heading +x, tree below (on the right)
+        if (!has(i + 1, j)) add(i + 1, j, 1);     // right edge, heading +y, tree to the west
+        if (!has(i, j + 1)) add(i + 1, j + 1, 2); // bottom edge, heading -x
+        if (!has(i - 1, j)) add(i, j + 1, 3);     // left edge, heading -y
+    }
+    const rings = [];
+    for (let e0 = 0; e0 < edges.length; e0++) {
+        if (edges[e0][3]) continue;
+        const pts = [];
+        let e = e0;
+        while (e !== undefined && !edges[e][3]) {
+            const [x, y, d] = edges[e];
+            edges[e][3] = true;
+            pts.push([x, y, d]);
+            const nx = x + DX[d], ny = y + DY[d];
+            const cand = out.get(ny * V + nx) || [];
+            let next;
+            for (const turn of [1, 0, 3]) { // prefer a right turn so blocks touching only at a corner stay separate polygons
+                next = cand.find((id) => !edges[id][3] && edges[id][2] === (d + turn) % 4);
+                if (next !== undefined) break;
+            }
+            e = next;
+        }
+        // keep only the corners (where the heading changes): this alone removes every collinear point
+        const corners = [];
+        for (let k = 0; k < pts.length; k++) if (pts[k][2] !== pts[(k + pts.length - 1) % pts.length][2]) corners.push([pts[k][0], pts[k][1]]);
+        if (corners.length >= 4) rings.push(corners);
+    }
+    const area2 = (r) => { let a = 0; for (let k = 0; k < r.length; k++) { const p = r[k], q = r[(k + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
+    const inside = (pt, r) => { let c = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) { const [xi, yi] = r[a], [xj, yj] = r[b]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c; } return c; };
+    const info = rings.map((r) => ({ r, a: area2(r) }));
+    // walking with the trees on the right makes outer rings the ones with positive signed area here (y down); holes are negative
+    const outers = info.filter((x) => x.a > 0).map((x) => ({ outer: x.r, holes: [], a: x.a }));
+    for (const h of info.filter((x) => x.a < 0)) {
+        const probe = [(h.r[0][0] + h.r[1][0]) / 2 + 0.01, (h.r[0][1] + h.r[1][1]) / 2 + 0.01];
+        // the hole is the smallest outer ring that contains it; its test point sits just inside the hole, so any ring around that point counts
+        let best = null;
+        for (const o of outers) if (o.a > Math.abs(h.a) && inside(probe, o.outer) && (!best || o.a < best.a)) best = o;
+        if (best) best.holes.push(h);
+    }
+    const dp = (pts, tol) => { // Douglas-Peucker on an open polyline
+        if (pts.length < 3) return pts;
+        const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1];
+        const L = Math.hypot(bx - ax, by - ay) || 1;
+        let md = -1, mi = 0;
+        for (let k = 1; k < pts.length - 1; k++) {
+            const d = L === 1 && ax === bx && ay === by ? Math.hypot(pts[k][0] - ax, pts[k][1] - ay) : Math.abs((bx - ax) * (ay - pts[k][1]) - (ax - pts[k][0]) * (by - ay)) / L;
+            if (d > md) { md = d; mi = k; }
+        }
+        if (md <= tol) return [pts[0], pts[pts.length - 1]];
+        return dp(pts.slice(0, mi + 1), tol).slice(0, -1).concat(dp(pts.slice(mi), tol));
+    };
+    const simplify = (r) => {
+        if (!tolerance) return r;
+        // split the ring at the vertex farthest from vertex 0 so both halves are open polylines
+        let fi = 1, fd = -1;
+        for (let k = 1; k < r.length; k++) { const d = Math.hypot(r[k][0] - r[0][0], r[k][1] - r[0][1]); if (d > fd) { fd = d; fi = k; } }
+        const a = dp(r.slice(0, fi + 1), tolerance), b = dp(r.slice(fi).concat([r[0]]), tolerance);
+        const s = a.slice(0, -1).concat(b.slice(0, -1));
+        return s.length >= 3 && Math.abs(area2(s)) > 0 ? s : r;
+    };
+    return outers.map((o) => ({
+        pixels: (o.a - o.holes.reduce((t, h) => t + Math.abs(h.a), 0)) / 2,
+        rings: [simplify(o.outer)].concat(o.holes.map((h) => simplify(h.r))),
+    }));
+}
+
+// Tolerance (in pixels) for straightening the traced outlines; 0 keeps the exact pixel edges (only collinear points are dropped).
+const PLAN_SIMPLIFY_PX = 0;
+// The designed cell as GeoJSON: one polygon (with holes) per connected block of planted pixels, traced from the design raster,
+// plus the cell outline carrying the summary. Kept as a snapshot when the Edit step is
+// drawn, because leaving the design clears the working data.
 function buildDesignGeoJSON({ cover, treeHa, lostPct, target }) {
     const d = designState.data, ed = designState.edit;
     const [minLon, minLat, maxLon, maxLat] = d.bbox;
     const dLon = (maxLon - minLon) / d.W, dLat = (maxLat - minLat) / d.H;
-    const polys = [];
-    for (let j = 0; j < d.H; j++) {
-        let i = 0;
-        while (i < d.W) {
-            if (!ed.trees[j * d.W + i]) { i++; continue; }
-            let e = i;
-            while (e < d.W && ed.trees[j * d.W + e]) e++;
-            const x0 = minLon + i * dLon, x1 = minLon + e * dLon, y1 = maxLat - j * dLat, y0 = maxLat - (j + 1) * dLat;
-            polys.push([[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]);
-            i = e;
-        }
-    }
+    const r6 = (v) => Math.round(v * 1e6) / 1e6;
+    const toLonLat = (ring) => { const c = ring.map(([x, y]) => [r6(minLon + x * dLon), r6(maxLat - y * dLat)]); c.push(c[0]); return c; };
     const cell = cellState.summary && cellState.summary.cell;
-    const gj = { type: 'FeatureCollection', features: [
-        { type: 'Feature', properties: { kind: 'trees', cell: cell && cell.id || null, tree_ha: treeHa, forest_cover_pct: cover, target_pct: Math.round(target), plantable_yield_given_up_pct: lostPct, pixel_m: 30, land_cover_source: d.landCover && d.landCover.source, land_cover_year: d.landCover && d.landCover.year }, geometry: { type: 'MultiPolygon', coordinates: polys } },
-        { type: 'Feature', properties: { kind: 'cell', cell: cell && cell.id || null }, geometry: { type: 'Polygon', coordinates: [cellState.ring] } },
-    ] };
-    return { gj, name: `design_${cell && cell.id || 'cell'}.geojson` };
+    const cid = cell && cell.id || null;
+    const blocks = traceTreeBlocks(ed.trees, d.W, d.H, PLAN_SIMPLIFY_PX);
+    const features = blocks.map((b, n) => ({
+        type: 'Feature',
+        properties: { kind: 'trees', cell: cid, block: n + 1, area_ha: Math.round(b.pixels * DESIGN_PIXEL_HA * 100) / 100 },
+        geometry: { type: 'Polygon', coordinates: b.rings.map(toLonLat) },
+    }));
+    features.push({ type: 'Feature', properties: { kind: 'cell', cell: cid, tree_ha: treeHa, forest_cover_pct: cover, target_pct: Math.round(target), plantable_yield_given_up_pct: lostPct, pixel_m: 30, land_cover_source: d.landCover && d.landCover.source, land_cover_year: d.landCover && d.landCover.year }, geometry: { type: 'Polygon', coordinates: [cellState.ring] } });
+    return { gj: { type: 'FeatureCollection', features }, name: `design_${cid || 'cell'}.geojson` };
 }
 // Downloads the last designed cell (the geospatial plan); false if no cell has been designed yet.
 function downloadPlanGeoJSON() {
@@ -5722,7 +5797,7 @@ function agentRecap() {
     const design = designState.plan ? `I then designed the planting for one of the ${cells ? b(cells) + ' ' : ''}grid cells` : 'No grid cell has been designed yet';
     return `<div class="ag-banner"><b>Summary</b><button type="button" data-summary-back title="Go back to the previous step">&lsaquo; Back</button></div>`
         + `<p class="ag-recap">I used ${farms}, ${crop}, grouped into ${b(grid)}, and measured yield with ${yieldBy}. `
-        + `The optimum forest cover came out at ${b(optimumPct() + '%')}. ${design}. Here are the financial and ecosystem services aspects.</p>`;
+        + `The optimum forest cover came out at ${b(optimumPct() + '%')}. ${design}.</p>`;
 }
 document.addEventListener('click', (ev) => {
     if (!(ev.target.closest && ev.target.closest('[data-summary-back]')) || agentState.busy) return;
@@ -5733,11 +5808,11 @@ document.addEventListener('click', (ev) => {
 const ICON_PDF = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="M9 17v-4h1.2a1.2 1.2 0 0 1 0 2.4H9"/><path d="M13.5 17v-4h1a1.5 1.5 0 0 1 1.5 1.5v1a1.5 1.5 0 0 1-1.5 1.5z"/></svg>';
 const ICON_MAP = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z"/><path d="M9 4v13"/><path d="M15 7v13"/></svg>';
 // The Restor logo already in the sign-in screen, scaled for the summary footer.
-function restorLogoSvg() {
+function restorLogoSvg(w = 38, h = 23) {
     const src = document.querySelector('#login-gate .gate-logo');
     if (!src) return '';
     const c = src.cloneNode(true);
-    c.setAttribute('width', '38'); c.setAttribute('height', '23'); c.setAttribute('class', 'ag-logo');
+    c.setAttribute('width', String(w)); c.setAttribute('height', String(h)); c.setAttribute('class', 'ag-logo');
     return c.outerHTML;
 }
 // The full report as a PDF: the summary is laid out in a hidden frame and the browser's own print dialog ("Save as PDF") opens.
@@ -5770,11 +5845,11 @@ function strategyCard(e) {
         + '<div class="ag-sec"><div class="ag-sec-h">Ecosystem services</div><div class="ag-nc">'
         + NATURAL_CAPITAL.map(([name, svg]) => `<div><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${name}</div>`).join('')
         + '</div><div class="ag-sec-n">Not yet quantified. We\'re working on ways to measure and value them.</div></div>'
-        + '<div class="ag-sec"><div class="ag-sec-h">Publish and share</div><div class="ag-sec-p">Publish and share your restoration projects on restor.eco. Sharing on Restor opens you up to funding and tracks your restoration progress.</div>'
+        + '<div class="ag-sec"><div class="ag-sec-h">Publish and share</div><div class="ag-sec-p">Publish and share your restoration projects on restor.eco. Sharing on Restor exposes you to funding and allows you to track your restoration progress.</div>'
         + `<div class="ag-actions"><div class="ag-acts-l">`
         + `<button type="button" class="ag-ib" data-report-pdf title="Download the full report (PDF)" aria-label="Download the full report as a PDF">${ICON_PDF}</button>`
         + `<button type="button" class="ag-ib" data-plan-download title="Download the geospatial plan (GeoJSON)" aria-label="Download the geospatial plan as GeoJSON">${ICON_MAP}</button></div>`
-        + `<div class="ag-acts-r">${restorLogoSvg()}<a class="ag-link" href="https://restor.eco" target="_blank" rel="noopener">Share on restor.eco &#8599;</a></div></div>`
+        + `<a class="ag-logolink" href="https://restor.eco" target="_blank" rel="noopener" title="Open restor.eco" aria-label="Open restor.eco">${restorLogoSvg(50, 30)}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg></a></div>`
         + '<div class="ag-sec-n" data-plan-note hidden></div></div>';
 }
 const AGENT_TURNS = [
