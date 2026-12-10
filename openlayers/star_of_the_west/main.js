@@ -1580,6 +1580,7 @@ function applyGridSlider() {
     const i = Number(gridSlider.value);
     gridSizeMeters = GRID_SIZES[i];
     clearGridCell(true); // a selected cell belongs to the old grid
+    if (gridSizeMeters && precompute.promise) prefetchForestCover(); // a different grid needs its own forest cover reading
     document.querySelectorAll('#grid-slider .gs-labels button').forEach((b) => b.classList.toggle('active', Number(b.dataset.i) === i));
     syncCellLayerControls();
     updateGrid();
@@ -4815,10 +4816,9 @@ async function ensureFarmForest(size) {
         b.farms.push({ f, lon, lat });
         b.w = Math.min(b.w, lon); b.e = Math.max(b.e, lon); b.s = Math.min(b.s, lat); b.n = Math.max(b.n, lat);
     }
-    const label = size === SECTION_M ? 'BLM section' : `${size / 1000} km`;
     let done = 0;
     for (const b of bins.values()) {
-        precompute.text = `Reading forest cover (${label} cells)\u2026 ${done} of ${farms.length} farms`;
+        precompute.text = `Reading forest cover\u2026 ${done} of ${farms.length} farms`;
         try {
             const cellRings = new globalThis.Map(); // cell key -> ring
             const cellOf = new globalThis.Map();    // farm item -> cell key
@@ -4878,7 +4878,7 @@ function precomputeAll() {
             // Forest cover (slow, external land-cover and survey services) carries on in the background: the
             // setup dialog must not wait for it, or one stalled request leaves the app stuck on "100%".
             precompute.forest = (async () => {
-                for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
+                await ensureFarmForest(gridSizeMeters || SECTION_M); // only the grid size that was chosen
             })().catch((e) => console.error('Forest cover precompute failed:', e)).finally(() => { precompute.text = ''; });
         })().catch((e) => { precompute.promise = null; precompute.text = ''; throw e; });
     }
@@ -4892,8 +4892,8 @@ function prefetchForestCover() {
         const prev = precompute.forest;
         precompute.forest = (async () => {
             if (prev) await prev;
-            for (const size of [SECTION_M, 1000, 2000]) await ensureFarmForest(size);
-        })().catch((e) => console.error('Forest cover precompute failed:', e)).finally(() => { precompute.text = ''; });
+            await ensureFarmForest(gridSizeMeters || SECTION_M); // only the grid size that was chosen
+        })().catch((e) => console.error('Forest cover precompute failed:', e)).finally(() => { precompute.text = ''; ycRedrawIfOpen(); });
     }).catch((e) => console.error('Forest cover precompute failed:', e));
 }
 
@@ -4929,7 +4929,8 @@ function yieldForestPoints(size) {
 
 // Total-production view: one point per grid cell. Production index = the cell's mean yield proxy
 // converted to t/ha, x 100 ha/km2 x the non-forest share. Unit: t/km2 (cell size cancels out).
-function productionPoints(size) {
+// The farms of the chosen crop grouped by the grid cell they sit in, with each cell's area-weighted mean yield proxy.
+function cellGroups(size) {
     const entry = forestByGrid[size];
     const groups = new globalThis.Map();
     for (const f of farmSource.getFeatures()) {
@@ -4943,6 +4944,24 @@ function productionPoints(size) {
         g.sumW += w; g.sumWV += w * v; g.features.push(f);
         groups.set(gid, g);
     }
+    return groups;
+}
+// The one yield-versus-natural-cover relationship: a straight line (least squares) through the grid cells' mean yields, t/ha
+// against cover as a 0-1 share. Returns [intercept, slope, 0]. The yield chart draws the line; the production chart draws the same
+// line times 100 x (1 - cover), which is where its curve comes from, so the two always agree.
+function yieldCurveFit(size) {
+    const cells = [...cellGroups(size).values()];
+    if (cells.length < 3) return null;
+    const xs = cells.map((g) => g.forest), ys = cells.map((g) => tonnesPerHa(g.sumWV / g.sumW));
+    const n = xs.length, mx = xs.reduce((a, v) => a + v, 0) / n, my = ys.reduce((a, v) => a + v, 0) / n;
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+    if (!(sxx > 0)) return null;
+    const slope = sxy / sxx;
+    return [my - slope * mx, slope, 0];
+}
+function productionPoints(size) {
+    const groups = cellGroups(size);
     // Tonnes per km2 (1 km2 = 100 ha), so cells of different size (BLM sections are about 2.6 km2)
     // are directly comparable: mean yield (t/ha) x 100 x non-forest share.
     ycState.points = [...groups.values()].map((g) => ({
@@ -5078,26 +5097,6 @@ function drawYieldChart() {
 }
 
 // Yield-vs-forest or total-production scatter (also the first half of the transition to the optimum view).
-// Least-squares fit of y = c0 + c1 x + c2 x^2 (normal equations, solved by Gaussian elimination); null if the points do not pin it down.
-function polyFit2(xs, ys) {
-    const n = xs.length;
-    let s0 = n, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0;
-    for (let i = 0; i < n; i++) {
-        const x = xs[i], y = ys[i], x2 = x * x;
-        s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2; t0 += y; t1 += x * y; t2 += x2 * y;
-    }
-    const m = [[s0, s1, s2, t0], [s1, s2, s3, t1], [s2, s3, s4, t2]];
-    for (let c = 0; c < 3; c++) {
-        let p = c;
-        for (let r = c + 1; r < 3; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r;
-        if (Math.abs(m[p][c]) < 1e-12) return null;
-        [m[c], m[p]] = [m[p], m[c]];
-        for (let r = c + 1; r < 3; r++) { const f = m[r][c] / m[c][c]; for (let k = c; k < 4; k++) m[r][k] -= f * m[c][k]; }
-    }
-    const c = [0, 0, 0];
-    for (let r = 2; r >= 0; r--) { let v = m[r][3]; for (let k = r + 1; k < 3; k++) v -= m[r][k] * c[k]; c[r] = v / m[r][r]; }
-    return c.every(Number.isFinite) ? c : null;
-}
 function drawPointsChart(cv, pointAlpha) {
     const prod = ycState.mode !== 'yield';
     const dpr = window.devicePixelRatio || 1;
@@ -5155,16 +5154,18 @@ function drawPointsChart(cv, pointAlpha) {
         }
     }
     ctx.restore();
-    // Least-squares curve through the points: a second-degree polynomial (y = a + b x + c x^2), so the relationship can bend.
-    if (pts.length >= 4) {
-        const fit = polyFit2(pts.map((p) => p.x / 100), pts.map((p) => p.y));
+    // One relationship for both charts: a straight line through the grid cells' mean yields. The yield chart draws the line;
+    // the production chart draws it times 100 x (1 - natural cover), which bends it into a curve.
+    if (pts.length >= 3) {
+        const fit = yieldCurveFit(gridSizeMeters || SECTION_M);
         if (fit) {
             const xa = Math.min(...pts.map((p) => p.x)), xb = Math.max(...pts.map((p) => p.x));
             ctx.strokeStyle = '#d9541e'; ctx.lineWidth = 1.3;
             ctx.beginPath();
             for (let k = 0; k <= 60; k++) {
                 const x = xa + (xb - xa) * k / 60, u = x / 100;
-                const X = px(x), Y = py(fit[0] + fit[1] * u + fit[2] * u * u);
+                const yv = fit[0] + fit[1] * u + fit[2] * u * u;
+                const X = px(x), Y = py(prod ? yv * 100 * (1 - u) : yv);
                 if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
             }
             ctx.stroke();
