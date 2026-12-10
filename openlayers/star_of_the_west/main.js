@@ -5770,7 +5770,7 @@ function strategyCard(e) {
         + '<div class="ag-sec"><div class="ag-sec-h">Ecosystem services</div><div class="ag-nc">'
         + NATURAL_CAPITAL.map(([name, svg]) => `<div><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${name}</div>`).join('')
         + '</div><div class="ag-sec-n">Not yet quantified. We\'re working on ways to measure and value them.</div></div>'
-        + '<div class="ag-sec"><div class="ag-sec-h">Publish and share</div><div class="ag-sec-p">Publish and share your restoration projects on restor.eco. You can also track progress through time.</div>'
+        + '<div class="ag-sec"><div class="ag-sec-h">Publish and share</div><div class="ag-sec-p">Publish and share your restoration projects on restor.eco. Sharing on Restor opens you up to funding and tracks your restoration progress.</div>'
         + `<div class="ag-actions"><div class="ag-acts-l">`
         + `<button type="button" class="ag-ib" data-report-pdf title="Download the full report (PDF)" aria-label="Download the full report as a PDF">${ICON_PDF}</button>`
         + `<button type="button" class="ag-ib" data-plan-download title="Download the geospatial plan (GeoJSON)" aria-label="Download the geospatial plan as GeoJSON">${ICON_MAP}</button></div>`
