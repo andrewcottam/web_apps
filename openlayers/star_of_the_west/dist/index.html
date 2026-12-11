@@ -458,8 +458,6 @@
     #grid-selector #lb-esri { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; padding-left: 0; }
     #grid-selector #lb-esri > .lb-row:first-child { grid-column: 1 / -1; }
     #grid-selector #lb-esri[hidden] { display: none; }
-    #grid-selector .lb-legend { padding-left: 20px; font-size: 11px; color: #777; }
-    #grid-selector .lb-legend[hidden] { display: none; }
     #grid-selector #lb-yield-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     #grid-selector #lb-yield-legend { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
     #grid-selector #lb-yield-legend[hidden] { display: none; }
@@ -1025,7 +1023,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-D3WowhxZ.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-Bj1By-t1.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
@@ -1054,9 +1052,8 @@
       <div class="lb-layer"><label><input type="checkbox" id="lb-grid"><span class="lb-key" style="width:14px;height:14px;background-color:#5b5b5b;background-image:linear-gradient(to right,transparent 31%,#fff 31% 37%,transparent 37% 63%,#fff 63% 69%,transparent 69%),linear-gradient(to bottom,transparent 31%,#fff 31% 37%,transparent 37% 63%,#fff 63% 69%,transparent 69%)"></span> Grid cells</label>
         <input type="range" id="grid-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Grid cells opacity"><span class="lb-pct"><span id="grid-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="lb-grid-sub" class="lb-sub">
-        <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover (% of cell)</label>
+        <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover</label>
         <label class="lb-row"><input type="checkbox" id="lb-reforest"> Reforestation target</label>
-        <div id="lb-reforest-legend" class="lb-legend" hidden><span style="color:#238b45">&#9632;</span> add vegetation &nbsp; <span style="color:#d94801">&#9632;</span> remove vegetation</div>
       </div>
     </div>
     <div class="lb-section">

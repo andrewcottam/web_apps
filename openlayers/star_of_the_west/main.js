@@ -1543,7 +1543,6 @@ function syncGridSection() {
     document.getElementById('lb-forest').checked = on && checked('forest-cells-toggle');
     document.getElementById('lb-reforest').checked = on && checked('reforest-toggle');
     document.getElementById('lb-forest').disabled = document.getElementById('lb-reforest').disabled = !on;
-    document.getElementById('lb-reforest-legend').hidden = !(on && checked('reforest-toggle'));
 }
 document.getElementById('lb-grid').addEventListener('change', (event) => {
     if (!event.target.checked) lastGridIndex = Number(gridSlider.value) || lastGridIndex;
