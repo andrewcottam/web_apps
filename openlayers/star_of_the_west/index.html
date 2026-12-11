@@ -34,8 +34,8 @@
 
     #login-container {
       position: absolute;
-      top: 10px;
-      right: 10px;
+      top: var(--edge);
+      right: var(--edge);
       z-index: 10;
     }
 
@@ -55,9 +55,11 @@
       overflow: hidden;
     }
 
-    #account-panel { position: absolute; top: 50px; right: 0; z-index: 11; width: 290px; max-width: calc(100vw - 20px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #333; overflow: hidden; }
+    #account-panel { position: absolute; top: 0; right: 0; z-index: 11; width: 290px; max-width: calc(100vw - 20px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #333; overflow: hidden; }
     #account-panel[hidden] { display: none; }
-    #account-panel .ac-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; background: #f4f4f4; font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
+    /* open: the panel's top-right corner is exactly where the avatar's was, and the avatar steps out of the way */
+    #login-container:has(#account-panel:not([hidden])) #login-button { display: none; }
+    #account-panel .ac-head { display: flex; align-items: center; justify-content: space-between; height: var(--panel-head-h); box-sizing: border-box; padding: 0 12px; background: var(--panel-head); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
     #account-panel .ac-head button { border: 0; background: none; font-size: 18px; line-height: 1; color: #888; cursor: pointer; padding: 0 2px; }
     #account-panel .ac-tabs { display: flex; border-bottom: 1px solid #e4e4e4; }
     #account-panel .ac-tabs button { flex: 1; padding: 7px 0; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; color: #888; cursor: pointer; }
@@ -239,29 +241,31 @@
     #login-gate button:hover:not(:disabled) { background: #f2f2f2; }
     #login-gate button:disabled { opacity: 0.5; cursor: default; }
 
-    #agent { position: absolute; bottom: 20px; left: 20px; z-index: 10; width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #444; }
+    :root { --edge: 16px; /* the one distance every floating panel and control keeps from the window edge */ --panel-head-h: 32px; --panel-head: #e3e6e4; } /* the grey of every panel and tool title bar */
+    #agent { position: absolute; bottom: var(--edge); left: var(--edge); z-index: 10; width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #444; }
     #grid-selector {
       display: none;
       position: absolute; /* opened from the Layers button in the map controls, bottom right */
-      bottom: 20px;
-      right: 56px;
+      bottom: var(--edge);
+      right: calc(var(--edge) * 2 + 24px); /* the edge, the map control column (24px) and one more edge */
       z-index: 11;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: white;
       border-radius: 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
       padding: 10px 14px 12px;
-      width: 360px;
+      width: 344px;
       box-sizing: border-box;
       font-size: 12px;
       color: #444;
     }
     #grid-selector.open { display: block; }
     body.signed-out #grid-selector, body.setting-up #grid-selector, body.signed-out .ol-layers-btn, body.setting-up .ol-layers-btn { display: none; }
-    .ol-viewport .ol-layers-btn { position: absolute; bottom: 120px; right: 0.5em; }
+    .ol-viewport .ol-layers-btn { position: absolute; bottom: calc(var(--edge) + 112px); right: var(--edge); }
     .ol-layers-btn button { display: flex; align-items: center; justify-content: center; margin: 1px; }
     .ol-layers-btn.on button { background: #2e6b4f; }
-    body.layers-open #table-panel { right: 436px; } /* the table stops where the open Layers panel begins */
+    .ol-layers-btn.parked button { background: #4f8268; }
+    body.layers-open #table-panel { right: calc(var(--edge) * 3 + 24px + 344px); } /* the table stops where the open Layers panel begins */
     #agent-panel { background: white; border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); padding: 10px 14px 12px; }
     #agent-panel .ag-head { display: flex; align-items: center; gap: 8px; }
     #agent-panel .ag-av { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #e3f1e8; color: #3d7a55; display: inline-flex; align-items: center; justify-content: center; }
@@ -358,7 +362,7 @@
     #agent-running .ag-spin { width: 10px; height: 10px; border: 2px solid rgba(0, 0, 0, 0.08); border-top-color: var(--tc, #5a9a73); opacity: 0.7; border-radius: 50%; animation: cd-spin 0.8s linear infinite; }
     #agent-running .ag-run-sub { font-size: 12px; color: #888; }
     /* A tool the agent is running: a grey band with the tool icon at the top, and a common footer to leave it. */
-    .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: #eceff1; color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .tool-band { display: none; align-items: center; gap: 6px; padding: 5px 12px; background: var(--panel-head); color: #555; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
     .tool-band svg { flex: none; color: #777; }
     .tool-foot { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid #e4e4e4; background: white; }
     .tool-foot { justify-content: flex-start; gap: 8px; font-size: 12px; color: #666; line-height: 1.4; }
@@ -392,16 +396,19 @@
     #agent-form { display: flex; gap: 6px; margin-top: 4px; }
     #agent-form input { flex: 1; min-width: 0; border: 1px solid #d6d6d6; border-radius: 8px; padding: 5px 9px; font: inherit; }
     #agent-form button { border: 1px solid #d6d6d6; background: white; border-radius: 8px; width: 30px; cursor: pointer; font-size: 14px; }
-    #grid-selector .lb-title { display: flex; align-items: center; justify-content: space-between; font-weight: 500; font-size: 13px; color: white; background: #2e6b4f; margin: -10px -14px 10px; padding: 8px 14px; border-radius: 10px 10px 0 0; }
-    .ol-viewport .ol-zoom { top: auto; left: auto; bottom: 36px; right: 0.5em; display: flex; flex-direction: column; } /* stacked above the information button so its credit has room */
+    #grid-selector .lb-title { display: flex; align-items: center; justify-content: space-between; margin: -10px -14px 10px; height: var(--panel-head-h); box-sizing: border-box; padding: 0 12px; background: var(--panel-head); border-radius: 10px 10px 0 0; font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
+    .ol-viewport .ol-zoom { top: auto; left: auto; bottom: calc(var(--edge) + 28px); right: var(--edge); display: flex; flex-direction: column; } /* stacked above the information button so its credit has room */
     .ol-viewport .ol-zoom .ol-zoom-in, .ol-viewport .ol-zoom .ol-zoom-out { margin: 1px; }
-    .ol-viewport .ol-zoom-farms { position: absolute; bottom: 84px; right: 0.5em; }
+    .ol-viewport .ol-zoom-farms { position: absolute; bottom: calc(var(--edge) + 76px); right: var(--edge); }
+    .ol-viewport .ol-attribution { bottom: var(--edge); right: var(--edge); }
     .ol-zoom-farms button { display: flex; align-items: center; justify-content: center; margin: 1px; }
     #grid-selector .grid-title { font-weight: 600; margin-bottom: 4px; }
+    #grid-selector #lb-close { border: 0; background: none; font-size: 18px; line-height: 1; color: #888; cursor: pointer; padding: 0 2px; }
+    #grid-selector #lb-close:hover { color: #444; }
     #grid-selector .lb-section + .lb-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid #eee; }
-    #grid-selector .lb-layer { display: grid; grid-template-columns: 1fr 64px 32px 18px; align-items: center; column-gap: 8px; min-height: 22px; }
+    #grid-selector .lb-layer { display: grid; grid-template-columns: 1fr 48px 32px 18px; align-items: center; column-gap: 8px; min-height: 22px; }
     #grid-selector .lb-layer label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font-weight: 400; color: #333; padding: 0; }
-    #grid-selector .lb-layer input[type="range"] { width: 64px; margin: 0; }
+    #grid-selector .lb-layer input[type="range"] { width: 48px; margin: 0; }
     #grid-selector .lb-layer:not(:has(label input:checked)) > input[type="range"], #grid-selector .lb-layer:not(:has(label input:checked)) > .lb-pct { opacity: 0.45; } /* sliders stay visible while a layer is off, but dimmed */
     #grid-selector .lb-pct { text-align: right; color: #888; font-size: 11px; }
     #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #555; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
@@ -411,17 +418,17 @@
     #grid-selector .lb-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
     #grid-selector .lb-tbl { width: 20px; height: 20px; padding: 0; border: 0; background: none; color: #888; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
     #grid-selector .lb-tbl:hover, #grid-selector .lb-tbl.on { background: #e8f1ec; color: #2e6b4f; }
-    #table-panel { position: absolute; left: 400px; right: 70px; bottom: 20px; height: 300px; z-index: 9; background: white; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #444; overflow: hidden; }
+    #table-panel { position: absolute; left: calc(var(--edge) * 2 + 360px); right: calc(var(--edge) * 2 + 24px); bottom: var(--edge); height: 300px; z-index: 9; background: white; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #444; overflow: hidden; }
     #table-panel[hidden] { display: none; }
     body.signed-out #table-panel, body.setting-up #table-panel { display: none; }
-    #table-panel .tp-grip { height: 7px; cursor: ns-resize; flex: none; background: linear-gradient(#e6e6e6, #e6e6e6) center / 36px 3px no-repeat; }
-    #table-panel .tp-head { display: flex; align-items: center; gap: 10px; padding: 4px 12px 8px; flex: none; }
-    #table-panel .tp-title { font-weight: 600; font-size: 13px; color: #222; }
+    #table-panel .tp-grip { height: 9px; cursor: ns-resize; flex: none; background: linear-gradient(#bfc2c0, #bfc2c0) center / 36px 3px no-repeat, var(--panel-head); }
+    #table-panel .tp-head { display: flex; align-items: center; gap: 10px; padding: 0 12px 7px; flex: none; background: var(--panel-head); }
+    #table-panel .tp-title { font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
     #table-panel .tp-count { color: #888; }
     #table-panel .tp-search { margin-left: auto; width: 180px; padding: 4px 8px; border: 1px solid #ddd; border-radius: 6px; font: inherit; }
     #table-panel .tp-btn { border: 1px solid #ddd; background: white; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; color: #444; }
     #table-panel .tp-btn:hover { background: #f4f4f4; }
-    #table-panel .tp-x { border: 0; background: none; font-size: 20px; line-height: 1; cursor: pointer; color: #888; padding: 0 4px; }
+    #table-panel .tp-x { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: #888; padding: 0 2px; }
     #table-panel .tp-cols { position: absolute; right: 44px; top: 36px; background: white; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.15); padding: 6px 10px; max-height: 220px; overflow-y: auto; z-index: 2; }
     #table-panel .tp-cols[hidden] { display: none; }
     #table-panel .tp-cols label { display: flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; cursor: pointer; }
@@ -482,10 +489,10 @@
     #ndvi-panel {
       display: none;
       position: absolute;
-      top: 10px;
-      left: 20px;
+      top: var(--edge);
+      left: var(--edge);
       width: 460px;
-      max-width: calc(100vw - 40px);
+      max-width: calc(100vw - var(--edge) * 2);
       background: white;
       border-radius: 10px;
       box-shadow: 0 0 8px rgba(0, 0, 0, 0.25), 0 3px 12px rgba(0, 0, 0, 0.12);
@@ -1025,7 +1032,7 @@
   <div id="build-version"></div>
   <div id="agent">
   <div id="grid-selector">
-    <div class="lb-title"><span>Layers</span></div>
+    <div class="lb-title"><span>Layers</span><button type="button" id="lb-close" title="Close" aria-label="Close layers">&times;</button></div>
     <div class="lb-section">
       <div class="lb-layer"><label><input type="checkbox" id="basemap-toggle" checked><span class="lb-key none"></span> Base map</label>
         <input type="range" id="basemap-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Base map opacity"><span class="lb-pct"><span id="basemap-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
