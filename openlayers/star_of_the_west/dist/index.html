@@ -241,19 +241,26 @@
     #agent { position: absolute; bottom: 20px; left: 20px; z-index: 10; width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #444; }
     #grid-selector {
       display: none;
-      position: absolute;
-      bottom: calc(100% + 8px);
-      left: 0;
+      position: absolute; /* opened from the Layers button in the map controls, bottom right */
+      bottom: 20px;
+      right: 56px;
+      z-index: 11;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: white;
       border-radius: 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
       padding: 10px 14px 12px;
-      width: 340px;
+      width: 360px;
       box-sizing: border-box;
       font-size: 12px;
       color: #444;
     }
     #grid-selector.open { display: block; }
+    body.signed-out #grid-selector, body.setting-up #grid-selector, body.signed-out .ol-layers-btn, body.setting-up .ol-layers-btn { display: none; }
+    .ol-viewport .ol-layers-btn { position: absolute; bottom: 120px; right: 0.5em; }
+    .ol-layers-btn button { display: flex; align-items: center; justify-content: center; margin: 1px; }
+    .ol-layers-btn.on button { background: #2e6b4f; }
+    body.layers-open #table-panel { right: 436px; } /* the table stops where the open Layers panel begins */
     #agent-panel { background: white; border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); padding: 10px 14px 12px; }
     #agent-panel .ag-head { display: flex; align-items: center; gap: 8px; }
     #agent-panel .ag-av { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #e3f1e8; color: #3d7a55; display: inline-flex; align-items: center; justify-content: center; }
@@ -385,8 +392,6 @@
     #agent-form input { flex: 1; min-width: 0; border: 1px solid #d6d6d6; border-radius: 8px; padding: 5px 9px; font: inherit; }
     #agent-form button { border: 1px solid #d6d6d6; background: white; border-radius: 8px; width: 30px; cursor: pointer; font-size: 14px; }
     #grid-selector .lb-title { display: flex; align-items: center; justify-content: space-between; font-weight: 500; font-size: 13px; color: white; background: #2e6b4f; margin: -10px -14px 10px; padding: 8px 14px; border-radius: 10px 10px 0 0; }
-    #grid-selector #lb-close { border: none; background: none; color: rgba(255,255,255,0.75); font-size: 20px; line-height: 1; padding: 0 2px; margin-right: -2px; cursor: pointer; border-radius: 4px; }
-    #grid-selector #lb-close:hover { color: white; background: rgba(255,255,255,0.15); }
     .ol-viewport .ol-zoom { top: auto; left: auto; bottom: 36px; right: 0.5em; display: flex; flex-direction: column; } /* stacked above the information button so its credit has room */
     .ol-viewport .ol-zoom .ol-zoom-in, .ol-viewport .ol-zoom .ol-zoom-out { margin: 1px; }
     .ol-viewport .ol-zoom-farms { position: absolute; bottom: 84px; right: 0.5em; }
@@ -400,11 +405,40 @@
     #grid-selector .lb-pct { text-align: right; color: #888; font-size: 11px; }
     #grid-selector .lb-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #555; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
     #grid-selector .lb-sub { padding: 3px 0 2px 22px; }
+    #grid-selector .lb-key { flex: none; box-sizing: border-box; width: 16px; height: 11px; border-radius: 2px; margin: 0 5px; }
+    #grid-selector .lb-key.none { border: 0; }
+    #grid-selector .lb-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+    #grid-selector .lb-tbl { width: 20px; height: 20px; padding: 0; border: 0; background: none; color: #888; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+    #grid-selector .lb-tbl:hover, #grid-selector .lb-tbl.on { background: #e8f1ec; color: #2e6b4f; }
+    #table-panel { position: absolute; left: 400px; right: 70px; bottom: 20px; height: 300px; z-index: 9; background: white; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #444; overflow: hidden; }
+    #table-panel[hidden] { display: none; }
+    body.signed-out #table-panel, body.setting-up #table-panel { display: none; }
+    #table-panel .tp-grip { height: 7px; cursor: ns-resize; flex: none; background: linear-gradient(#e6e6e6, #e6e6e6) center / 36px 3px no-repeat; }
+    #table-panel .tp-head { display: flex; align-items: center; gap: 10px; padding: 4px 12px 8px; flex: none; }
+    #table-panel .tp-title { font-weight: 600; font-size: 13px; color: #222; }
+    #table-panel .tp-count { color: #888; }
+    #table-panel .tp-search { margin-left: auto; width: 180px; padding: 4px 8px; border: 1px solid #ddd; border-radius: 6px; font: inherit; }
+    #table-panel .tp-btn { border: 1px solid #ddd; background: white; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; color: #444; }
+    #table-panel .tp-btn:hover { background: #f4f4f4; }
+    #table-panel .tp-x { border: 0; background: none; font-size: 20px; line-height: 1; cursor: pointer; color: #888; padding: 0 4px; }
+    #table-panel .tp-cols { position: absolute; right: 44px; top: 36px; background: white; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.15); padding: 6px 10px; max-height: 220px; overflow-y: auto; z-index: 2; }
+    #table-panel .tp-cols[hidden] { display: none; }
+    #table-panel .tp-cols label { display: flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; cursor: pointer; }
+    #table-panel .tp-scroll { overflow: auto; flex: 1; border-top: 1px solid #eee; }
+    #table-panel table { border-collapse: collapse; width: max-content; min-width: 100%; }
+    #table-panel th { position: sticky; top: 0; background: #f6f8f7; text-align: left; font-weight: 600; font-size: 11px; color: #555; padding: 5px 10px; border-bottom: 1px solid #e3e3e3; cursor: pointer; white-space: nowrap; user-select: none; }
+    #table-panel th.num, #table-panel td.num { text-align: right; }
+    #table-panel td { padding: 4px 10px; border-bottom: 1px solid #f0f0f0; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+    #table-panel tbody tr { cursor: pointer; }
+    #table-panel tbody tr:hover { background: #f4f9f6; }
+    #table-panel tbody tr.sel { background: #fff1d6; }
     #grid-selector .lb-exp { width: 18px; height: 18px; padding: 0; border: 0; background: none; color: #777; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
     #grid-selector .lb-exp:hover { background: #eee; color: #333; }
     #grid-selector .lb-exp svg { transition: transform 0.15s; transform: rotate(-90deg); }
     #grid-selector .lb-section.open .lb-exp svg { transform: none; }
     #grid-selector .lb-section:not(.open) .lb-sub { display: none !important; } /* everything beneath a layer starts collapsed */
+    #grid-selector #lb-basemap { display: grid; grid-template-columns: max-content max-content; justify-content: start; column-gap: 36px; padding-left: 24px; padding-right: 0; } /* the first column lines up with the Base map name above */
+    #grid-selector #lb-grid-sub .lb-row { padding: 4px 0; }
     #grid-selector #lb-nlcd { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; padding-left: 0; }
     #grid-selector #lb-nlcd > .lb-row:first-child { grid-column: 1 / -1; }
     #grid-selector #lb-nlcd[hidden] { display: none; }
@@ -981,31 +1015,33 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-noRkZoK_.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-C_Ce73PE.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 
 <body>
   <div class="map" id="map"></div>
   <div id="farm-hover-tip" hidden></div>
+  <div id="table-panel" hidden></div>
   <div id="build-version"></div>
   <div id="agent">
   <div id="grid-selector">
-    <div class="lb-title"><span>Layers</span><button type="button" id="lb-close" title="Close" aria-label="Close layers">&times;</button></div>
+    <div class="lb-title"><span>Layers</span></div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="basemap-toggle" checked> Base map</label>
-        <input type="range" id="basemap-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Base map opacity"><span class="lb-pct"><span id="basemap-opacity-value">100</span>%</span></div>
+      <div class="lb-layer"><label><input type="checkbox" id="basemap-toggle" checked><span class="lb-key none"></span> Base map</label>
+        <input type="range" id="basemap-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Base map opacity"><span class="lb-pct"><span id="basemap-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
+      <div id="lb-basemap" class="lb-sub"></div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="farms-toggle" checked> Farm boundaries</label>
-        <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farm boundaries opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
+      <div class="lb-layer"><span class="lb-name"><label><input type="checkbox" id="farms-toggle" checked><span class="lb-key" style="width:14px;height:14px;border:2px solid #ff9800"></span> Farms</label><button type="button" class="lb-tbl" id="farms-table-button" title="Open the farms data table" aria-label="Open the farms data table"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.4"/><path d="M1.8 6.4h12.4M1.8 9.8h12.4M6 6.4v6.8"/></svg></button></span>
+        <input type="range" id="farms-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Farms opacity"><span class="lb-pct"><span id="farms-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="farms-note" hidden>Sign in (top right) to see these</div>
       <div id="lb-crop" class="lb-sub"><select id="farm-crop-filter" aria-label="Crop type" title="Applies to the farms on the map and to the optimizer charts"><option value="">All crops</option></select>
         <div id="lb-yield-row"><label class="lb-row"><input type="checkbox" id="lb-yield" disabled> Colour by yield</label>
         <span id="lb-yield-legend" hidden><span class="lb-ramp"></span><span class="lb-ramp-l">low to high</span></span></div></div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="lb-grid"> Grid cells</label>
+      <div class="lb-layer"><label><input type="checkbox" id="lb-grid"><span class="lb-key" style="width:14px;height:14px;background-color:#5b5b5b;background-image:linear-gradient(to right,transparent 31%,#fff 31% 37%,transparent 37% 63%,#fff 63% 69%,transparent 69%),linear-gradient(to bottom,transparent 31%,#fff 31% 37%,transparent 37% 63%,#fff 63% 69%,transparent 69%)"></span> Grid cells</label>
         <input type="range" id="grid-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Grid cells opacity"><span class="lb-pct"><span id="grid-opacity-value">100</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="lb-grid-sub" class="lb-sub">
         <label class="lb-row"><input type="checkbox" id="lb-forest"> Natural vegetation cover (% of cell)</label>
@@ -1014,7 +1050,7 @@
       </div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="nlcd-toggle"> Land cover (2024)</label>
+      <div class="lb-layer"><label><input type="checkbox" id="nlcd-toggle"><span class="lb-key none"></span> Land cover</label>
         <input type="range" id="nlcd-opacity" class="ndvi-settings-slim" min="0" max="100" value="75" aria-label="Land cover opacity"><span class="lb-pct"><span id="nlcd-opacity-value">75</span>%</span><button type="button" class="lb-exp" aria-expanded="false" title="Show the items beneath this layer" aria-label="Show or hide the items beneath this layer"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button></div>
       <div id="lb-nlcd" class="lb-sub">
         <label class="lb-row"><input type="checkbox" id="nlcd-all" checked> All classes</label>
@@ -1037,7 +1073,7 @@
       <div id="lb-esri" class="lb-sub" hidden></div>
     </div>
     <div class="lb-section">
-      <div class="lb-layer"><label><input type="checkbox" id="cube-extent-toggle"> Satellite data extent</label>
+      <div class="lb-layer"><label><input type="checkbox" id="cube-extent-toggle"><span class="lb-key" style="width:14px;height:14px;border:2px dashed #1565c0;background:rgba(21,101,192,0.12)"></span> Satellite data extent</label>
         <input type="range" id="cube-opacity" class="ndvi-settings-slim" min="0" max="100" value="100" aria-label="Satellite data extent opacity"><span class="lb-pct"><span id="cube-opacity-value">100</span>%</span></div>
     </div>
     <div id="agent-hidden" hidden>
@@ -1081,7 +1117,6 @@
   </div>
   <div id="agent-panel">
     <div class="ag-head"><span class="ag-av"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span><span class="ag-title">Agent</span>
-      <button type="button" id="agent-layers" class="ag-btn" aria-expanded="false">Layers</button>
       <button type="button" id="agent-collapse" class="ag-btn ag-icon" title="Minimise" aria-label="Minimise">&minus;</button></div>
     <div id="agent-body">
       <div id="agent-running"><span class="ag-chip"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></svg><span id="agent-run-name">Tool</span><span class="ag-spin"></span></span><span class="ag-run-sub">Running a tool. I will continue when it is done.</span></div>

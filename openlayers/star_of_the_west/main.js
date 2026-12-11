@@ -8,6 +8,7 @@ import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import TileWMS from 'ol/source/TileWMS';
 import TileImage from 'ol/source/TileImage';
+import XYZ from 'ol/source/XYZ';
 import { createXYZ } from 'ol/tilegrid';
 import ImageCanvas from 'ol/source/ImageCanvas';
 import ImageStatic from 'ol/source/ImageStatic';
@@ -1599,7 +1600,35 @@ let basemapToolOpacity = null; // set from the settings in the spatial design / 
 function applyBasemapOpacity() {
     map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOn ? (basemapToolOpacity === null ? basemapOpacity : basemapToolOpacity) : 0); });
 }
-apply(map, styleJson).then(applyBasemapOpacity).catch(() => {});
+// Other open base maps to choose from in the Layers panel (the default is the MapTiler satellite style above).
+const BASEMAPS = {
+    satellite: { name: 'Satellite imagery' },
+    osm: { name: 'OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 },
+    light: { name: 'Light', url: 'https://api.maptiler.com/maps/dataviz-light/256/{z}/{x}/{y}.png?key=67VOA297U9cciigsJVvm', attr: '&copy; <a href="https://www.maptiler.com/copyright/">MapTiler</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 20 },
+    dark: { name: 'Dark', url: 'https://api.maptiler.com/maps/dataviz-dark/256/{z}/{x}/{y}.png?key=67VOA297U9cciigsJVvm', attr: '&copy; <a href="https://www.maptiler.com/copyright/">MapTiler</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 20 },
+    topo: { name: 'Topographic', url: 'https://{a-c}.tile.opentopomap.org/{z}/{x}/{y}.png', attr: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | Style &copy; <a href="https://opentopomap.org">OpenTopoMap</a>', maxZoom: 17 },
+};
+const basemapTileLayers = {};
+let styleBasemapLayers = [];
+for (const [key, b] of Object.entries(BASEMAPS)) {
+    if (!b.url) continue;
+    basemapTileLayers[key] = new TileLayer({ visible: false, zIndex: 0, source: new XYZ({ url: b.url, attributions: b.attr, maxZoom: b.maxZoom, crossOrigin: 'anonymous' }) });
+    map.addLayer(basemapTileLayers[key]);
+}
+function chooseBasemap(key) {
+    for (const [k, l] of Object.entries(basemapTileLayers)) l.setVisible(k === key);
+    for (const l of styleBasemapLayers) l.setVisible(key === 'satellite');
+    const radio = document.querySelector(`input[name="basemap-choice"][value="${key}"]`);
+    if (radio) radio.checked = true;
+}
+apply(map, styleJson).then(() => {
+    styleBasemapLayers = map.getLayers().getArray().filter((l) => (l.getZIndex() || 0) < OVERLAY_Z_INDEX && !Object.values(basemapTileLayers).includes(l));
+    const picked = document.querySelector('input[name="basemap-choice"]:checked');
+    if (picked && picked.value !== 'satellite') chooseBasemap(picked.value);
+    applyBasemapOpacity();
+}).catch(() => {});
+document.getElementById('lb-basemap').innerHTML = Object.entries(BASEMAPS).map(([k, b]) => `<label class="lb-row"><input type="radio" name="basemap-choice" value="${k}"${k === 'satellite' ? ' checked' : ''}> ${b.name}</label>`).join('');
+document.getElementById('lb-basemap').addEventListener('change', (ev) => { if (ev.target.name === 'basemap-choice') chooseBasemap(ev.target.value); });
 // The style's own layers can reset their opacity as the zoom changes (so a zoom to another cell showed the base map in
 // full again): put the slider's setting back whenever the resolution or the view settles.
 map.getView().on('change:resolution', () => { if (basemapOpacity !== 1 || basemapToolOpacity !== null) applyBasemapOpacity(); });
@@ -1671,7 +1700,7 @@ function onSignedOut() {
         for (const id of ['nlcd-toggle', 'cube-extent-toggle', 'yield-toggle']) { const el = document.getElementById(id); if (el.checked) { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); } }
         agentSetRadio('cell-layer-none');
         agentSetGrid(0);
-        document.getElementById('grid-selector').classList.remove('open');
+        setLayersPanel(false);
         agentState.i = 0; agentState.hist = []; agentState.sites = null; agentState.yieldMetric = null; agentState.note = ''; agentState.busy = false;
         agentState.panelTool = null; agentState.dialogTool = null; agentState.reopenYield = false;
         // Transparency settings go back to their defaults for the next sign-in (otherwise a base map left fully transparent stays that way).
@@ -1679,6 +1708,7 @@ function onSignedOut() {
             const slider = document.getElementById(id);
             if (slider && slider.value !== slider.defaultValue) { slider.value = slider.defaultValue; slider.dispatchEvent(new Event('input', { bubbles: true })); }
         }
+        chooseBasemap('satellite');
         const bm = document.getElementById('basemap-toggle');
         if (bm && !bm.checked) { bm.checked = true; bm.dispatchEvent(new Event('change', { bubbles: true })); }
         agentShow(0);
@@ -1708,7 +1738,7 @@ onAuthStateChanged(auth, (user) => {
     authResolved = true;
     current_user = user;
     updateLoginButton();
-    if (user) preloadCubes();
+    if (user && !IS_LOCAL_DEV) preloadCubes(); // locally the satellite data is only read when a step needs it (see ensureCubes)
     window.dispatchEvent(new Event('sotw-auth'));
 });
 
@@ -1740,8 +1770,12 @@ async function cubeIsCached() {
 async function markSetupDone() {
     try { const db = await getChunkCacheDb(); if (db) await idbPut(db, `setup-done::${ndviStoreUrl()}`, '1'); } catch (e) { /* not essential */ }
 }
-let preloading = false;
-async function preloadCubes() {
+let preloading = false, preloadPromise = null;
+// Locally the satellite data is not read at start-up (it makes every reload slow): the satellite yield assessment and the
+// spatial design call this first, and it shows the usual set-up box while the data comes in.
+function ensureCubes() { return IS_LOCAL_DEV ? preloadCubes() : Promise.resolve(); }
+function preloadCubes() { return preloadPromise || (preloadPromise = preloadCubesRun().then(() => { if (!precompute.promise) preloadPromise = null; })); }
+async function preloadCubesRun() {
     if (preloading) return;
     preloading = true;
     const first = !(await cubeIsCached());
@@ -1767,7 +1801,7 @@ async function loginClicked() {
         const result = await signInWithPopup(auth, provider);
         if (!isAllowedUser(result.user)) { rejectUser(result.user); return; }
         current_user = result.user;
-        preloadCubes();
+        if (!IS_LOCAL_DEV) preloadCubes();
     } catch (e) {
         console.error('Sign-in failed:', e);
     }
@@ -4441,6 +4475,7 @@ function setDesignScrim(ring) {
 }
 
 async function enterCellDesign() {
+    await ensureCubes();
     const token = ++designState.token;
     setDesignScrim(cellState.ring);
     designState.data = null; designState.step = 'baseline'; designState.yield = null; designState.plant = null; designState.wind = null; designState.shelter = null; designState.edit = null; designState.showBy = {}; designState.show = designShowDefaults('baseline');
@@ -5327,6 +5362,7 @@ function fillYieldChartCrops() {
 }
 
 async function openYieldChart() {
+    await ensureCubes();
     ycDialog.hidden = false;
     ycDialog.classList.add('loading'); // just the progress text until the data is ready
     ycState.mode = 'yield';
@@ -6112,16 +6148,138 @@ document.getElementById('grid-selector').addEventListener('click', (ev) => {
     b.setAttribute('aria-expanded', String(open));
     b.title = open ? 'Hide the items beneath this layer' : 'Show the items beneath this layer';
 });
-document.getElementById('lb-close').addEventListener('click', () => { document.getElementById('grid-selector').classList.remove('open'); document.getElementById('agent-layers').setAttribute('aria-expanded', 'false'); });
-document.getElementById('agent-layers').addEventListener('click', (event) => {
-    const open = document.getElementById('grid-selector').classList.toggle('open');
-    if (open) collapseLayerSections();
-    event.currentTarget.setAttribute('aria-expanded', String(open));
-});
+
+// ---- Data table for a vector layer (farms first; other layers can reuse openDataTable) ----------------------------------------
+// Docked panel across the bottom of the map: sortable columns, a search box, a column chooser, and a link to the map (clicking a
+// row zooms to that feature and clicking a feature on the map selects its row). Columns that could identify a person are off by default.
+const tableState = { open: false, layer: null, sort: null, dir: 1, search: '', hidden: null, selected: null, rows: [] };
+const tableHighlightSource = new VectorSource();
+map.addLayer(new VectorLayer({ source: tableHighlightSource, zIndex: OVERLAY_Z_INDEX + 5, style: [
+    new Style({ stroke: new Stroke({ color: 'rgba(0,0,0,0.6)', width: 5 }) }), new Style({ stroke: new Stroke({ color: '#ffffff', width: 2.5 }) })] }));
+const TABLE_EXCLUDED = new Set(['FIELD_NUM', 'GEOM_SRC', 'DIST_M', 'LAT', 'LON', 'SRC_FOLDER', 'SRC_FILE', 'YIELD_CHECK']); // never shown in the table
+const TABLE_SENSITIVE = /name|email|phone|owner|farmer|contact|address/i;
+const TABLE_LAYERS = { farms: { title: 'Farms', source: () => farmSource, rows: () => filteredFarms(), layer: () => farmLayer } };
+function tableColumns(feats) {
+    const seen = new globalThis.Map();
+    for (const f of feats) for (const [k, v] of Object.entries(f.getProperties())) {
+        if (k === 'geometry' || APP_FEATURE_PROPS.has(k) || TABLE_EXCLUDED.has(k) || v === undefined || typeof v === 'object' && v !== null) continue;
+        const c = seen.get(k) || { name: k, numeric: true, n: 0 };
+        if (v !== null && v !== '') { c.n++; if (typeof v !== 'number') c.numeric = false; }
+        seen.set(k, c);
+    }
+    return [...seen.values()].filter((c) => c.n > 0);
+}
+function tableCell(v, numeric) {
+    if (v === null || v === undefined || v === '') return '';
+    if (numeric && typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+    return escapeHtml(String(v));
+}
+function renderDataTable() {
+    const panel = document.getElementById('table-panel'), def = TABLE_LAYERS[tableState.layer];
+    if (!tableState.open || !def) { panel.hidden = true; return; }
+    const feats = def.rows();
+    const cols = tableColumns(feats);
+    if (!tableState.hidden) tableState.hidden = new Set(cols.filter((c) => TABLE_SENSITIVE.test(c.name)).map((c) => c.name));
+    const shown = cols.filter((c) => !tableState.hidden.has(c.name));
+    const q = tableState.search.trim().toLowerCase();
+    let rows = feats.map((f) => ({ f, p: f.getProperties() }));
+    if (q) rows = rows.filter(({ p }) => shown.some((c) => String(p[c.name] ?? '').toLowerCase().includes(q)));
+    if (tableState.sort) {
+        const k = tableState.sort, num = (cols.find((c) => c.name === k) || {}).numeric;
+        rows.sort((a, b) => { const x = a.p[k], y = b.p[k]; if (x == null || x === '') return 1; if (y == null || y === '') return -1; return (num ? x - y : String(x).localeCompare(String(y))) * tableState.dir; });
+    }
+    tableState.rows = rows;
+    const keep = panel.querySelector('.tp-scroll');
+    const scroll = keep ? [keep.scrollTop, keep.scrollLeft] : [0, 0];
+    const keepSearch = document.activeElement && document.activeElement.classList.contains('tp-search');
+    panel.innerHTML = `<div class="tp-grip" data-tp-grip></div><div class="tp-head"><span class="tp-title">${def.title}</span><span class="tp-count">${rows.length.toLocaleString('en-US')}${q || rows.length !== feats.length ? ' of ' + feats.length.toLocaleString('en-US') : ''} rows</span>`
+        + `<input type="search" class="tp-search" placeholder="Search" aria-label="Search the table" value="${escapeHtml(tableState.search)}"><button type="button" class="tp-btn" data-tp-cols>Columns</button><button type="button" class="tp-x" data-tp-close title="Close" aria-label="Close the table">&times;</button>`
+        + `<div class="tp-cols" hidden>${cols.map((c) => `<label><input type="checkbox" data-tp-col="${escapeHtml(c.name)}"${tableState.hidden.has(c.name) ? '' : ' checked'}> ${escapeHtml(c.name)}</label>`).join('')}</div></div>`
+        + `<div class="tp-scroll"><table><thead><tr>${shown.map((c) => `<th class="${c.numeric ? 'num' : ''}" data-tp-sort="${escapeHtml(c.name)}">${escapeHtml(c.name)}${tableState.sort === c.name ? (tableState.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>`
+        + rows.map(({ f, p }, i) => `<tr data-tp-row="${i}"${f === tableState.selected ? ' class="sel"' : ''}>${shown.map((c) => `<td class="${c.numeric ? 'num' : ''}">${tableCell(p[c.name], c.numeric)}</td>`).join('')}</tr>`).join('')
+        + '</tbody></table></div>';
+    panel.hidden = false;
+    const sc = panel.querySelector('.tp-scroll'); sc.scrollTop = scroll[0]; sc.scrollLeft = scroll[1];
+    if (keepSearch) { const si = panel.querySelector('.tp-search'); si.focus(); si.setSelectionRange(si.value.length, si.value.length); }
+}
+function openDataTable(layerKey) {
+    tableState.layer = layerKey; tableState.open = true; tableState.sort = null; tableState.search = ''; tableState.hidden = null; tableState.selected = null;
+    document.getElementById('farms-table-button').classList.add('on');
+    renderDataTable();
+}
+function closeDataTable() {
+    tableState.open = false; tableState.selected = null; tableHighlightSource.clear();
+    document.getElementById('farms-table-button').classList.remove('on');
+    renderDataTable();
+}
+function tableSelect(f, zoom) {
+    tableState.selected = f; tableHighlightSource.clear();
+    if (f) { tableHighlightSource.addFeature(new Feature(f.getGeometry().clone())); if (zoom) map.getView().fit(f.getGeometry().getExtent(), { padding: [60, 60, 340, 400], duration: 400, maxZoom: 17 }); }
+    const panel = document.getElementById('table-panel');
+    panel.querySelectorAll('tr.sel').forEach((r) => r.classList.remove('sel'));
+    const i = tableState.rows.findIndex((r) => r.f === f), row = i >= 0 && panel.querySelector(`tr[data-tp-row="${i}"]`);
+    if (row) { row.classList.add('sel'); if (!zoom) row.scrollIntoView({ block: 'nearest' }); }
+}
+{
+    const panel = document.getElementById('table-panel');
+    document.getElementById('farms-table-button').addEventListener('click', () => {
+        if (tableState.open) closeDataTable(); else { openDataTable('farms'); setLayersPanel(false); } // the Layers panel steps aside so the table has the room
+    });
+    panel.addEventListener('click', (ev) => {
+        const t = ev.target;
+        if (t.closest('[data-tp-close]')) return closeDataTable();
+        if (t.closest('[data-tp-cols]')) { const c = panel.querySelector('.tp-cols'); c.hidden = !c.hidden; return; }
+        const th = t.closest('[data-tp-sort]');
+        if (th) { const k = th.dataset.tpSort; if (tableState.sort === k) tableState.dir = -tableState.dir; else { tableState.sort = k; tableState.dir = 1; } return renderDataTable(); }
+        const tr = t.closest('[data-tp-row]');
+        if (tr) tableSelect(tableState.rows[Number(tr.dataset.tpRow)].f, true);
+    });
+    panel.addEventListener('change', (ev) => {
+        const c = ev.target.closest && ev.target.closest('[data-tp-col]');
+        if (!c) return;
+        if (c.checked) tableState.hidden.delete(c.dataset.tpCol); else tableState.hidden.add(c.dataset.tpCol);
+        renderDataTable();
+        panel.querySelector('.tp-cols').hidden = false;
+    });
+    panel.addEventListener('input', (ev) => { if (ev.target.classList.contains('tp-search')) { tableState.search = ev.target.value; renderDataTable(); } });
+    panel.addEventListener('pointerdown', (ev) => { // drag the top edge to resize
+        if (!ev.target.closest('[data-tp-grip]')) return;
+        const startY = ev.clientY, startH = panel.offsetHeight;
+        const move = (e) => { panel.style.height = Math.max(140, Math.min(window.innerHeight - 120, startH + startY - e.clientY)) + 'px'; };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
+    map.on('singleclick', (ev) => { // a farm clicked on the map selects its row
+        if (!tableState.open) return;
+        const f = map.forEachFeatureAtPixel(ev.pixel, (feat) => (tableState.rows.some((r) => r.f === feat) ? feat : undefined), { layerFilter: (l) => l === farmLayer });
+        if (f) tableSelect(f, false);
+    });
+    let tt = null;
+    const refresh = () => { clearTimeout(tt); tt = setTimeout(() => { if (tableState.open) renderDataTable(); }, 300); };
+    farmSource.on('addfeature', refresh);
+    document.getElementById('farm-crop-filter').addEventListener('change', refresh);
+}
+// The Layers panel opens from a button in the map controls (bottom right) and closes again with the button, Esc, a click on the map.
+document.body.appendChild(document.getElementById('grid-selector'));
+const layersBtnEl = document.createElement('div');
+layersBtnEl.className = 'ol-control ol-layers-btn';
+layersBtnEl.innerHTML = '<button type="button" title="Layers" aria-label="Layers" aria-expanded="false"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>';
+map.addControl(new Control({ element: layersBtnEl }));
+function setLayersPanel(open) {
+    const panel = document.getElementById('grid-selector');
+    if (open && !panel.classList.contains('open')) collapseLayerSections();
+    panel.classList.toggle('open', open);
+    document.body.classList.toggle('layers-open', open);
+    layersBtnEl.classList.toggle('on', open);
+    layersBtnEl.querySelector('button').setAttribute('aria-expanded', String(open));
+    layersBtnEl.querySelector('button').style.color = open ? 'white' : '';
+}
+layersBtnEl.querySelector('button').addEventListener('click', () => setLayersPanel(!document.getElementById('grid-selector').classList.contains('open')));
+window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && document.getElementById('grid-selector').classList.contains('open')) setLayersPanel(false); });
+map.on('click', () => { if (document.getElementById('grid-selector').classList.contains('open')) setLayersPanel(false); });
 document.getElementById('agent-collapse').addEventListener('click', (event) => {
     const c = agentUi.panel.classList.toggle('collapsed');
     event.currentTarget.innerHTML = c ? '+' : '&minus;';
-    if (c) { document.getElementById('grid-selector').classList.remove('open'); document.getElementById('agent-layers').setAttribute('aria-expanded', 'false'); }
 });
 window.addEventListener('sotw-auth', () => { if (current_user && agentState.waiting && !agentState.busy) agentShow(agentState.i); });
 agentShow(0);
