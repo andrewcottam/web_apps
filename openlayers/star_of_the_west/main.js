@@ -6164,14 +6164,14 @@ function tableColumns(feats) {
     for (const f of feats) for (const [k, v] of Object.entries(f.getProperties())) {
         if (k === 'geometry' || APP_FEATURE_PROPS.has(k) || TABLE_EXCLUDED.has(k) || v === undefined || typeof v === 'object' && v !== null) continue;
         const c = seen.get(k) || { name: k, numeric: true, n: 0 };
-        if (v !== null && v !== '') { c.n++; if (typeof v !== 'number') c.numeric = false; }
+        if (v !== null && v !== '') { c.n++; if (!(typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && isFinite(Number(v))))) c.numeric = false; } // numbers stored as text ("76.4") still count as numbers
         seen.set(k, c);
     }
     return [...seen.values()].filter((c) => c.n > 0);
 }
 function tableCell(v, numeric) {
     if (v === null || v === undefined || v === '') return '';
-    if (numeric && typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+    if (numeric && (typeof v === 'number' || (typeof v === 'string' && isFinite(Number(v))))) { v = Number(v); return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100); }
     return escapeHtml(String(v));
 }
 function renderDataTable() {
@@ -6185,8 +6185,16 @@ function renderDataTable() {
     let rows = feats.map((f) => ({ f, p: f.getProperties() }));
     if (q) rows = rows.filter(({ p }) => shown.some((c) => String(p[c.name] ?? '').toLowerCase().includes(q)));
     if (tableState.sort) {
-        const k = tableState.sort, num = (cols.find((c) => c.name === k) || {}).numeric;
-        rows.sort((a, b) => { const x = a.p[k], y = b.p[k]; if (x == null || x === '') return 1; if (y == null || y === '') return -1; return (num ? x - y : String(x).localeCompare(String(y))) * tableState.dir; });
+        // Default rule for every column: values that are numbers (or numbers stored as text) sort by number, anything else sorts as text; blanks go last.
+        const k = tableState.sort, isNum = (v) => typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && isFinite(Number(v)));
+        rows.sort((a, b) => {
+            const x = a.p[k], y = b.p[k];
+            if (x == null || x === '') return (y == null || y === '') ? 0 : 1;
+            if (y == null || y === '') return -1;
+            if (isNum(x) && isNum(y)) return (Number(x) - Number(y)) * tableState.dir;
+            if (isNum(x) !== isNum(y)) return isNum(x) ? -1 : 1; // numbers before text, whichever way it is sorted
+            return String(x).localeCompare(String(y), undefined, { numeric: true }) * tableState.dir;
+        });
     }
     tableState.rows = rows;
     const keep = panel.querySelector('.tp-scroll');
