@@ -55,7 +55,7 @@
     }
 
     #account-panel { position: absolute; top: 0; right: 0; z-index: 11; width: 290px; max-width: calc(100vw - 20px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: white; border-radius: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #333; overflow: hidden; }
-    #account-panel[hidden] { display: none; }
+    #account-panel[hidden] { display: flex; }
     /* open: the panel's top-right corner is exactly where the avatar's was, and the avatar steps out of the way */
     #login-container:has(#account-panel:not([hidden])) #login-button { display: none; }
     #account-panel .ac-head { display: flex; align-items: center; justify-content: space-between; height: var(--panel-head-h); box-sizing: border-box; padding: 0 12px; background: var(--panel-head); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #555; }
@@ -129,7 +129,6 @@
       position: fixed; top: 76px; right: 16px; z-index: 900;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    #yield-chart-dialog[hidden] { display: none; }
     .tool-resize { position: absolute; bottom: 0; width: 18px; height: 18px; z-index: 5; touch-action: none; }
     #yc-resize { left: 0; cursor: nesw-resize; border-bottom-left-radius: 12px; }
     #np-resize { right: 0; cursor: nwse-resize; border-bottom-right-radius: 10px; }
@@ -240,10 +239,19 @@
     #login-gate button:hover:not(:disabled) { background: #f2f2f2; }
     #login-gate button:disabled { opacity: 0.5; cursor: default; }
 
+    /* a very slight slide from the right when the Layers and Your Account panels open and close */
+    #grid-selector, #account-panel { transition: opacity 0.18s ease-out, transform 0.18s ease-out, visibility 0s linear 0s; }
+    #grid-selector:not(.open), #account-panel[hidden] { opacity: 0; transform: translateX(14px); visibility: hidden; pointer-events: none; transition: opacity 0.18s ease-in, transform 0.18s ease-in, visibility 0s linear 0.18s; }
+    /* the tool windows do the same, even more gently, each from the side it sits on */
+    #ndvi-panel, #yield-chart-dialog { transition: opacity 0.15s ease-out, translate 0.15s ease-out, visibility 0s linear 0s; }
+    #ndvi-panel:not(.visible), #yield-chart-dialog[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.15s ease-in, translate 0.15s ease-in, visibility 0s linear 0.15s; }
+    #ndvi-panel:not(.visible) { translate: -5px 0; }
+    #yield-chart-dialog[hidden] { translate: 5px 0; }
+    @media (prefers-reduced-motion: reduce) { #grid-selector, #account-panel, #grid-selector:not(.open), #account-panel[hidden], #ndvi-panel, #yield-chart-dialog, #ndvi-panel:not(.visible), #yield-chart-dialog[hidden] { transition: none; } }
     :root { --edge: 16px; /* the one distance every floating panel and control keeps from the window edge */ --panel-head-h: 32px; --panel-head: #e3e6e4; } /* the grey of every panel and tool title bar */
     #agent { position: absolute; bottom: var(--edge); left: var(--edge); z-index: 10; width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #444; }
     #grid-selector {
-      display: none;
+      display: block;
       position: absolute; /* opened from the Layers button in the map controls, bottom right */
       bottom: var(--edge);
       right: calc(var(--edge) * 2 + 24px); /* the edge, the map control column (24px) and one more edge */
@@ -258,12 +266,10 @@
       font-size: 12px;
       color: #444;
     }
-    #grid-selector.open { display: block; }
     body.signed-out #grid-selector, body.setting-up #grid-selector, body.signed-out .ol-layers-btn, body.setting-up .ol-layers-btn { display: none; }
     .ol-viewport .ol-layers-btn { position: absolute; bottom: calc(var(--edge) + 112px); right: var(--edge); }
     .ol-layers-btn button { display: flex; align-items: center; justify-content: center; margin: 1px; }
     .ol-layers-btn.on button { background: #2e6b4f; }
-    .ol-layers-btn.parked button { background: #4f8268; }
     body.layers-open #table-panel { right: calc(var(--edge) * 3 + 24px + 344px); } /* the table stops where the open Layers panel begins */
     #agent-panel { background: white; border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); padding: 10px 14px 12px; }
     #agent-panel .ag-head { display: flex; align-items: center; gap: 8px; }
@@ -417,8 +423,8 @@
     #grid-selector .lb-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
     #grid-selector .lb-tbl { width: 20px; height: 20px; padding: 0; border: 0; background: none; color: #888; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
     #grid-selector .lb-tbl:hover, #grid-selector .lb-tbl.on { background: #e8f1ec; color: #2e6b4f; }
-    #table-panel { position: absolute; left: calc(var(--edge) * 2 + 360px); right: calc(var(--edge) * 2 + 24px); bottom: var(--edge); height: 300px; z-index: 9; background: white; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #444; overflow: hidden; }
     #table-panel[hidden] { display: none; }
+    #table-panel { position: absolute; left: calc(var(--edge) * 2 + 360px); right: calc(var(--edge) * 2 + 24px); bottom: var(--edge); height: 300px; z-index: 9; background: white; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #444; overflow: hidden; }
     body.signed-out #table-panel, body.setting-up #table-panel { display: none; }
     #table-panel .tp-grip { height: 9px; cursor: ns-resize; flex: none; background: linear-gradient(#bfc2c0, #bfc2c0) center / 36px 3px no-repeat, var(--panel-head); }
     #table-panel .tp-head { display: flex; align-items: center; gap: 10px; padding: 0 12px 7px; flex: none; background: var(--panel-head); }
@@ -486,7 +492,7 @@
     #grid-selector #grid-note { color: #b3261e; font-size: 12px; margin-top: 4px; }
 
     #ndvi-panel {
-      display: none;
+      display: block;
       position: absolute;
       top: var(--edge);
       left: var(--edge);
@@ -501,9 +507,6 @@
       box-sizing: border-box;
     }
 
-    #ndvi-panel.visible {
-      display: block;
-    }
     /* Grid-cell mode: the panel shows a cell summary instead of the NDVI timeseries. */
     #ndvi-panel.cell-mode #ndvi-panel-body,
     #ndvi-panel.cell-mode #ndvi-legend-date,
@@ -1022,7 +1025,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-CwdOrplu.js"></script>
+  <script type="module" crossorigin src="/web_apps/openlayers/star_of_the_west/dist/assets/index-Cm2Y0SaH.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/openlayers/star_of_the_west/dist/assets/index-CmhLOP92.css">
 </head>
 

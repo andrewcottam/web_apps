@@ -6152,7 +6152,6 @@ document.getElementById('grid-selector').addEventListener('click', (ev) => {
 // ---- Data table for a vector layer (farms first; other layers can reuse openDataTable) ----------------------------------------
 // Docked panel across the bottom of the map: sortable columns, a search box, a column chooser, and a link to the map (clicking a
 // row zooms to that feature and clicking a feature on the map selects its row). Columns that could identify a person are off by default.
-let layersParked = false; // the Layers panel stepped aside for the table and comes back when the table closes
 const tableState = { open: false, layer: null, sort: null, dir: 1, search: '', hidden: null, selected: null, rows: [] };
 const tableHighlightSource = new VectorSource();
 map.addLayer(new VectorLayer({ source: tableHighlightSource, zIndex: OVERLAY_Z_INDEX + 5, style: [
@@ -6209,7 +6208,6 @@ function openDataTable(layerKey) {
     renderDataTable();
 }
 function closeDataTable() {
-    if (layersParked) { layersParked = false; setLayersPanel(true); } // bring the Layers panel back out
     tableState.open = false; tableState.selected = null; tableHighlightSource.clear();
     document.getElementById('farms-table-button').classList.remove('on');
     renderDataTable();
@@ -6225,7 +6223,7 @@ function tableSelect(f, zoom) {
 {
     const panel = document.getElementById('table-panel');
     document.getElementById('farms-table-button').addEventListener('click', () => {
-        if (tableState.open) closeDataTable(); else { openDataTable('farms'); layersParked = true; setLayersPanel(false); } // the Layers panel steps aside so the table has the room
+        if (tableState.open) closeDataTable(); else { openDataTable('farms'); setLayersPanel(false); } // the Layers panel steps aside so the table has the room
     });
     panel.addEventListener('click', (ev) => {
         const t = ev.target;
@@ -6268,15 +6266,13 @@ layersBtnEl.className = 'ol-control ol-layers-btn';
 layersBtnEl.innerHTML = '<button type="button" title="Layers" aria-label="Layers" aria-expanded="false"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>';
 map.addControl(new Control({ element: layersBtnEl }));
 function setLayersPanel(open) {
-    if (open) layersParked = false;
     const panel = document.getElementById('grid-selector');
     if (open && !panel.classList.contains('open')) collapseLayerSections();
     panel.classList.toggle('open', open);
     document.body.classList.toggle('layers-open', open);
     layersBtnEl.classList.toggle('on', open);
     layersBtnEl.querySelector('button').setAttribute('aria-expanded', String(open));
-    layersBtnEl.classList.toggle('parked', layersParked && !open); // mid green: the panel is tucked away while the table is open
-    layersBtnEl.querySelector('button').style.color = open || layersParked ? 'white' : '';
+    layersBtnEl.querySelector('button').style.color = open ? 'white' : '';
 }
 layersBtnEl.querySelector('button').addEventListener('click', () => setLayersPanel(!document.getElementById('grid-selector').classList.contains('open')));
 document.getElementById('lb-close').addEventListener('click', () => setLayersPanel(false));
@@ -6393,7 +6389,7 @@ function applyConstantsChanged() {
     const t = document.getElementById('reforest-target');
     if (t && String(t.value) !== String(CONSTANTS.defaultTarget) && !account.targetTouched) { t.value = CONSTANTS.defaultTarget; t.dispatchEvent(new Event('input', { bubbles: true })); }
     try { if (designState.data && designState.edit) renderDesignPanel(); } catch (e) { /* design panel not open */ }
-    try { const dlg = document.getElementById('yield-chart-dialog'); if (dlg && getComputedStyle(dlg).display !== 'none') drawYieldChart(); } catch (e) { /* chart not open */ }
+    try { const dlg = document.getElementById('yield-chart-dialog'); if (dlg && !dlg.hidden) drawYieldChart(); } catch (e) { /* chart not open */ }
 }
 function loadAccount() {
     let saved = {};
