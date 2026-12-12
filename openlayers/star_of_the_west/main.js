@@ -1594,10 +1594,9 @@ document.querySelector('#grid-slider .gs-labels button[data-i="0"]').classList.a
 // other openlayers apps in this repo.
 const styleJson = 'https://api.maptiler.com/maps/satellite/style.json?key=67VOA297U9cciigsJVvm';
 let basemapOpacity = 1, basemapOn = true; // basemapOpacity is the Layers panel setting
-let basemapToolOpacity = null; // set from the settings in the spatial design / satellite yield box; only applies while that box is open
 // Every layer below the overlays' z-index is basemap: the transparency slider in the settings fades them all.
 function applyBasemapOpacity() {
-    map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOn ? (basemapToolOpacity === null ? basemapOpacity : basemapToolOpacity) : 0); });
+    map.getLayers().forEach((l) => { if ((l.getZIndex() || 0) < OVERLAY_Z_INDEX) l.setOpacity(basemapOn ? basemapOpacity : 0); });
 }
 // Other open base maps to choose from in the Layers panel (the default is the MapTiler satellite style above).
 const BASEMAPS = {
@@ -1617,21 +1616,21 @@ for (const [key, b] of Object.entries(BASEMAPS)) {
 function chooseBasemap(key) {
     for (const [k, l] of Object.entries(basemapTileLayers)) l.setVisible(k === key);
     for (const l of styleBasemapLayers) l.setVisible(key === 'satellite');
-    const radio = document.querySelector(`input[name="basemap-choice"][value="${key}"]`);
-    if (radio) radio.checked = true;
+    const pick = document.getElementById('basemap-choice');
+    if (pick) pick.value = key;
 }
 apply(map, styleJson).then(() => {
     styleBasemapLayers = map.getLayers().getArray().filter((l) => (l.getZIndex() || 0) < OVERLAY_Z_INDEX && !Object.values(basemapTileLayers).includes(l));
-    const picked = document.querySelector('input[name="basemap-choice"]:checked');
+    const picked = document.getElementById('basemap-choice');
     if (picked && picked.value !== 'satellite') chooseBasemap(picked.value);
     applyBasemapOpacity();
 }).catch(() => {});
-document.getElementById('lb-basemap').innerHTML = Object.entries(BASEMAPS).map(([k, b]) => `<label class="lb-row"><input type="radio" name="basemap-choice" value="${k}"${k === 'satellite' ? ' checked' : ''}> ${b.name}</label>`).join('');
-document.getElementById('lb-basemap').addEventListener('change', (ev) => { if (ev.target.name === 'basemap-choice') chooseBasemap(ev.target.value); });
+document.getElementById('lb-basemap').innerHTML = `<select id="basemap-choice" aria-label="Base map">${Object.entries(BASEMAPS).map(([k, b]) => `<option value="${k}"${k === 'satellite' ? ' selected' : ''}>${b.name}</option>`).join('')}</select>`;
+document.getElementById('basemap-choice').addEventListener('change', (ev) => chooseBasemap(ev.target.value));
 // The style's own layers can reset their opacity as the zoom changes (so a zoom to another cell showed the base map in
 // full again): put the slider's setting back whenever the resolution or the view settles.
-map.getView().on('change:resolution', () => { if (basemapOpacity !== 1 || basemapToolOpacity !== null) applyBasemapOpacity(); });
-map.on('moveend', () => { if (basemapOpacity !== 1 || basemapToolOpacity !== null) applyBasemapOpacity(); });
+map.getView().on('change:resolution', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
+map.on('moveend', () => { if (basemapOpacity !== 1) applyBasemapOpacity(); });
 
 // Keep the URL's lat/lon/zoom in sync with the current view, mirroring vector_tiles.
 let urlSyncTimeout = null;
@@ -4594,34 +4593,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if (designState.layer) designState.layer.setOpacity(designLayerOpacity);
         if (shelterVecLayer) shelterVecLayer.setOpacity(designLayerOpacity);
     });
-    document.getElementById('ndvi-settings-base').addEventListener('input', (event) => {
-        const pct = Number(event.target.value);
-        document.getElementById('ndvi-settings-base-value').textContent = pct;
-        basemapToolOpacity = 1 - pct / 100; // only for as long as the tool box is open; the Layers panel setting is untouched
-        applyBasemapOpacity();
-    });
     document.getElementById('basemap-opacity').addEventListener('input', (event) => {
         basemapOpacity = Number(event.target.value) / 100;
         document.getElementById('basemap-opacity-value').textContent = event.target.value;
         applyBasemapOpacity();
     });
-    // The tool box starts from the Layers panel setting and, when it is closed, the base map goes back to that setting.
-    const ndviPanelEl = document.getElementById('ndvi-panel');
-    let ndviWasOpen = false;
-    new MutationObserver(() => {
-        const open = ndviPanelEl.classList.contains('visible');
-        if (open === ndviWasOpen) return;
-        ndviWasOpen = open;
-        basemapToolOpacity = null;
-        const t = Math.round((1 - basemapOpacity) * 100);
-        document.getElementById('ndvi-settings-base').value = t;
-        document.getElementById('ndvi-settings-base-value').textContent = t;
-        applyBasemapOpacity();
-    }).observe(ndviPanelEl, { attributes: true, attributeFilter: ['class'] });
     document.getElementById('basemap-toggle').addEventListener('change', (event) => { basemapOn = event.target.checked; applyBasemapOpacity(); });
     // Clicking a slider's value resets it to its default (the markup's value attribute).
-    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-base', 'ndvi-settings-base-value'], ['ndvi-settings-layers', 'ndvi-settings-layers-value']]) {
+    for (const [sliderId, valueId] of [['ndvi-settings-cloud', 'ndvi-settings-cloud-value'], ['ndvi-settings-dim', 'ndvi-settings-dim-value'], ['ndvi-settings-layers', 'ndvi-settings-layers-value']]) {
         const slider = document.getElementById(sliderId), valueEl = document.getElementById(valueId);
+        valueEl.classList.add('reset-value');
+        valueEl.title = 'Click to reset to the default';
+        valueEl.addEventListener('click', (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            slider.value = slider.defaultValue;
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    }
+    // The same for the Layers panel's opacity sliders: click the percentage to put the slider back to its default.
+    for (const id of ['basemap', 'farms', 'grid', 'nlcd', 'cube']) {
+        const slider = document.getElementById(`${id}-opacity`), valueEl = document.getElementById(`${id}-opacity-value`);
+        if (!slider || !valueEl) continue;
         valueEl.classList.add('reset-value');
         valueEl.title = 'Click to reset to the default';
         valueEl.addEventListener('click', (ev) => {
