@@ -1449,7 +1449,7 @@ const REFOREST_CUT_RAMP = ['#fee6ce', '#fdd0a2', '#fdae6b', '#fd8d3c', '#e6550d'
 const reforestStyleCache = {};
 function reforestTarget() {
     const v = parseFloat(document.getElementById('reforest-target').value);
-    return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 60;
+    return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 40;
 }
 function reforestStyle(feature, resolution) {
     const delta = Math.round(reforestTarget() - feature.get('forest') * 100);
@@ -4299,7 +4299,7 @@ const CONSTANTS = {
     plantingCost: 2500, // US dollars per hectare: deciduous seedlings, planting and early care
     cropPrice: 250,     // US dollars per tonne, farm-gate, used to value the extra production
     ndviLow: 0.6, ndviHigh: 0.95, tLow: 1, tHigh: 5, // yield proxy (peak NDVI) to tonnes per hectare: a straight line between the two points
-    defaultTarget: 60,  // forest cover target (%) the optimum starts from
+    defaultTarget: 40,  // forest cover target (%) the optimum starts from
 };
 function fmtMoney(v) { const a = Math.abs(v), sg = v < 0 ? '\u2212' : ''; return a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${Math.round(a / 1000)}k`; }
 
