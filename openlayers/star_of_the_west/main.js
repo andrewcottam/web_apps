@@ -6373,6 +6373,7 @@ function demoStart() {
     const badge = document.getElementById('demo-badge');
     badge.querySelector('img').src = `${import.meta.env.BASE_URL}restor-intelligence.jpg`; // the official Restor Intelligence logo
     badge.hidden = false;
+    document.body.classList.add('demo-badge-on');
     document.body.classList.remove('demo-landing');
     // the map stays on the framed overview of all the sites (it does not fly back to the tool's usual starting view)
 }
