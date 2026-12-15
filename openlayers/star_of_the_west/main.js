@@ -838,7 +838,7 @@ const demoState = { landing: false };
 const DEMO_FARM_A = ['Maple', 'Cedar', 'Willow', 'Birch', 'Aspen', 'Clover', 'Prairie', 'Meadow', 'Harvest', 'Sunrise', 'Hawthorn', 'Juniper', 'Linden', 'Oakmont', 'Redwing', 'Stonebrook'];
 const DEMO_FARM_B = ['Ridge', 'Hollow', 'Creek', 'Field', 'Crossing', 'Hill', 'Bend', 'Acres', 'Vale', 'Grove', 'Run', 'Point', 'Terrace', 'Fork', 'Green', 'Lane'];
 function demoFarmHash(f) { const t = String(f.get('FIELD_ID') ?? f.getGeometry().getExtent().join(',')); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return h >>> 0; }
-function farmName(f) { return DEMO ? `${DEMO_FARM_A[demoFarmHash(f) % 16]} ${DEMO_FARM_B[(demoFarmHash(f) >> 4) % 16]} Farms` : f.get('FARM_NAME'); }
+function farmName(f) { return DEMO ? `${DEMO_FARM_A[demoFarmHash(f) % 16]} ${DEMO_FARM_B[(demoFarmHash(f) >>> 4) % 16]} Farms` : f.get('FARM_NAME'); }
 function farmId(f) { return DEMO ? `PG-${String(100000 + demoFarmHash(f) % 900000)}` : f.get('FIELD_ID'); }
 const MILL_NAME = DEMO ? 'Prairie Gold' : 'Star of the West'; // what the agent calls the mill; the demo uses an invented one so the real name never shows
 const farmLandingStyle = new Style({
@@ -6371,7 +6371,7 @@ function demoStart() {
     farmLayer.changed();
     box.hidden = true;
     const badge = document.getElementById('demo-badge');
-    if (!badge.querySelector('svg')) badge.querySelector('.db-logo').innerHTML = restorLogoSvg(34, 20);
+    badge.querySelector('img').src = `${import.meta.env.BASE_URL}restor-intelligence.jpg`; // the official Restor Intelligence logo
     badge.hidden = false;
     document.body.classList.remove('demo-landing');
     // the map stays on the framed overview of all the sites (it does not fly back to the tool's usual starting view)
