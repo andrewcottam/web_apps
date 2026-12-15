@@ -627,7 +627,7 @@ const YIELD_METRIC_DEFS = [
     { key: 'avgpeak', label: 'Avg annual peak', chip: 'average annual peak', how: 'the average annual peak NDVI of each farm, the highest value in each year\u2019s cloud-free scenes, averaged over the years', tip: 'Each year’s highest NDVI, averaged over the years' },
     { key: 'area', label: 'Avg annual area', chip: 'average annual area', how: 'the average annual area under the NDVI curve of each farm: for each year, the area between the curve and straight lines joining the year\u2019s seasonal minima, averaged over the years', tip: 'For each year, the area between the NDVI curve and straight lines joining the year’s seasonal minima (in NDVI-days), averaged over the years' },
 ];
-let yieldMetricKey = 'peak';
+let yieldMetricKey = new URLSearchParams(window.location.search).get('demo') === '1' ? 'area' : 'peak'; // the demo starts on the average annual area
 const yieldMetricDef = () => YIELD_METRIC_DEFS.find((m) => m.key === yieldMetricKey) || YIELD_METRIC_DEFS[0];
 const DAY_MS = 86400000;
 // Area under one year's NDVI curve, above the straight line through the season's two minima (the lowest point before the
@@ -831,6 +831,20 @@ const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
     fill: new Fill({ color: 'rgba(255, 152, 0, 0.08)' }),
 });
+// Demo mode (?demo=1): the page opens on a Restor-site-style landing screen where the farm outlines are drawn in the Restor site boundary yellow.
+const DEMO = new URLSearchParams(window.location.search).get('demo') === '1';
+const demoState = { landing: false };
+// Demo mode shows invented farm names and IDs (the same ones every time for a given farm); the real FARM_NAME / FIELD_ID stay untouched underneath.
+const DEMO_FARM_A = ['Maple', 'Cedar', 'Willow', 'Birch', 'Aspen', 'Clover', 'Prairie', 'Meadow', 'Harvest', 'Sunrise', 'Hawthorn', 'Juniper', 'Linden', 'Oakmont', 'Redwing', 'Stonebrook'];
+const DEMO_FARM_B = ['Ridge', 'Hollow', 'Creek', 'Field', 'Crossing', 'Hill', 'Bend', 'Acres', 'Vale', 'Grove', 'Run', 'Point', 'Terrace', 'Fork', 'Green', 'Lane'];
+function demoFarmHash(f) { const t = String(f.get('FIELD_ID') ?? f.getGeometry().getExtent().join(',')); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return h >>> 0; }
+function farmName(f) { return DEMO ? `${DEMO_FARM_A[demoFarmHash(f) % 16]} ${DEMO_FARM_B[(demoFarmHash(f) >> 4) % 16]} Farms` : f.get('FARM_NAME'); }
+function farmId(f) { return DEMO ? `PG-${String(100000 + demoFarmHash(f) % 900000)}` : f.get('FIELD_ID'); }
+const MILL_NAME = DEMO ? 'Prairie Gold' : 'Star of the West'; // what the agent calls the mill; the demo uses an invented one so the real name never shows
+const farmLandingStyle = new Style({
+    stroke: new Stroke({ color: '#fade7a', width: 2 }), // the pale yellow of site boundaries on restor.eco
+    fill: new Fill({ color: 'rgba(250, 222, 122, 0.12)' }),
+});
 const farmSelectedNoFill = new Style({ stroke: new Stroke({ color: '#ffffff', width: 2 }) });
 const farmSelectedThin = new Style({ stroke: new Stroke({ color: '#ffffff', width: 1 }) });
 const yieldStyleCache = {};
@@ -861,6 +875,7 @@ function farmMatchesCrop(f) { return !farmCropFilter || farmMainCrop(f) === farm
 function filteredFarms() { return farmSource.getFeatures().filter(farmMatchesCrop); }
 
 function farmFieldStyle(feature) {
+    if (demoState.landing) return farmLandingStyle;
     if (!farmMatchesCrop(feature)) return null;
     if (feature === selectedFarmFeature) return currentRaster ? farmSelectedThin : farmSelectedNoFill; // plain white outline, no orange or fill (keeps NDVI visible)
     if (!yieldState.on) return farmBaseStyle;
@@ -906,8 +921,8 @@ function updateYieldReadout(feature) {
     // A grid cell owns the header while it is open: clearing a farm selection must not wipe the cell statistics.
     if (!feature && document.getElementById('ndvi-panel').classList.contains('cell-mode')) return;
     if (!feature) { titleEl.textContent = 'NDVI timeseries'; infoEl.innerHTML = ''; return; }
-    const fieldId = feature.get('FIELD_ID');
-    titleEl.innerHTML = escapeHtml(String(feature.get('FARM_NAME') || feature.get('FIELD_NAME') || 'Field'))
+    const fieldId = farmId(feature);
+    titleEl.innerHTML = escapeHtml(String(farmName(feature) || feature.get('FIELD_NAME') || 'Field'))
         + (fieldId ? `<span class="panel-title-id" title="Farm ID">${escapeHtml(String(fieldId))}</span>` : '')
         + (fieldAreaHa(feature) !== null ? `<span class="panel-title-ha" title="Site area"><b>${fmtHa(fieldAreaHa(feature))}</b> ha</span>` : '');
     const items = [];
@@ -1641,6 +1656,7 @@ function scheduleUrlSync() {
         const view = map.getView();
         const center = view.getCenter();
         const params = new URLSearchParams();
+        if (new URLSearchParams(window.location.search).get('demo') === '1') params.set('demo', '1'); // keep demo mode through a refresh
         params.set('lon', center[0].toFixed(6));
         params.set('lat', center[1].toFixed(6));
         params.set('zoom', view.getZoom().toFixed(2));
@@ -3920,6 +3936,7 @@ async function ensureDesignYield() {
 const SHELTER = { treeH: 20, spacingH: 15, reachH: 10, benefitCut: 0.3 };
 const windCache = {};
 async function fetchPrevailingWind(lat, lon) {
+    if (DEMO) return { from: 247, steadiness: 0.6, assumed: false }; // the demo uses a fixed prevailing wind (247°, west-south-west) instead of looking it up
     const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
     if (windCache[key]) return windCache[key];
     const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=2019-01-01&end_date=2023-12-31&daily=winddirection_10m_dominant,windspeed_10m_max&windspeed_unit=ms&timezone=UTC`;
@@ -5054,7 +5071,7 @@ function yieldForestPoints(size) {
         if (typeof v !== 'number') continue;
         const forest = entry && entry.values.get(farmKey(f));
         if (forest === undefined || forest === null) { skipped++; continue; }
-        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: f.get('FARM_NAME'), id: f.get('FIELD_ID'), feature: f, features: [f] });
+        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: farmName(f), id: farmId(f), feature: f, features: [f] });
     }
     Object.assign(ycState, {
         points, skipped, cells: entry ? new Set(points.map((p) => entry.cellOfFarm.get(farmKey(p.feature)))).size : 0,
@@ -5228,7 +5245,32 @@ function drawYieldChart() {
     });
     document.querySelectorAll('#yield-chart-steps .yc-link').forEach((l, k) => l.classList.toggle('done', k < cur)); // link k joins step k and k+1
     if (ycAnim) return; // the transition draws its own frames
-    if (opt) drawOptimumChart(); else drawPointsChart(ycCanvas, 1);
+    if (opt) { updateYieldStats(); drawOptimumChart(); } else drawPointsChart(ycCanvas, 1);
+}
+
+// The stats line (farms with yield data, grid cells) and its tooltip; shared by the yield, production and optimum tabs.
+function updateYieldStats() {
+    const pts = ycState.points, prod = ycState.mode !== 'yield';
+    const label = gridSizeMeters === 1000 ? '1 km' : gridSizeMeters === 2000 ? '2 km' : 'BLM section';
+    const allLoaded = filteredFarms();
+    const outsideN = allLoaded.filter((f) => f.get('yieldOutside')).length;
+    const loaded = allLoaded.filter((f) => !f.get('yieldOutside')); // farms with NDVI pixels under them
+    const noYield = loaded.filter((f) => f.get('yieldValue') === null).length;
+    document.getElementById('yc-stat-farms').textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} of ${filteredFarms().length || totalFarmsInFile || loaded.length}`; // of the farms of the chosen crop
+    document.getElementById('yc-stat-cells').textContent = String(ycState.cells) + (ycState.failedAreas ? ' (some areas failed)' : '');
+    ycNote.textContent = '';
+    // Detail stays out of the way, in the tooltip.
+    document.getElementById('yield-chart-stats').title = [
+        `${label} cells`,
+        totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
+        prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
+        yieldSourceMode === 'measured' ? `Yield is measured (${measuredField}), converted to metric tonnes per hectare.` : yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
+        noYield ? (yieldSourceMode === 'measured' ? `${noYield} farms have no measured yield and are not counted` : `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)`) : '',
+        outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
+        ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
+        ycState.failedAreas ? `${ycState.failedAreas} area(s) failed: ${ycState.lastError}` : '',
+        ycState.pending ? `${ycState.pending} loaded farms have no yield yet` : '',
+    ].filter(Boolean).join('\n');
 }
 
 // Yield-vs-forest or total-production scatter (also the first half of the transition to the optimum view).
@@ -5307,26 +5349,7 @@ function drawPointsChart(cv, pointAlpha) {
         }
     }
     if (cv !== ycCanvas) return;
-    const label = gridSizeMeters === 1000 ? '1 km' : gridSizeMeters === 2000 ? '2 km' : 'BLM section';
-    const allLoaded = filteredFarms();
-    const outsideN = allLoaded.filter((f) => f.get('yieldOutside')).length;
-    const loaded = allLoaded.filter((f) => !f.get('yieldOutside')); // farms with NDVI pixels under them
-    const noYield = loaded.filter((f) => f.get('yieldValue') === null).length;
-    document.getElementById('yc-stat-farms').textContent = `${pts.reduce((a, p) => a + p.features.length, 0)} of ${filteredFarms().length || totalFarmsInFile || loaded.length}`; // of the farms of the chosen crop
-    document.getElementById('yc-stat-cells').textContent = String(ycState.cells) + (ycState.failedAreas ? ' (some areas failed)' : '');
-    ycNote.textContent = '';
-    // Detail stays out of the way, in the tooltip.
-    document.getElementById('yield-chart-stats').title = [
-        `${label} cells`,
-        totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
-        prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
-        yieldSourceMode === 'measured' ? `Yield is measured (${measuredField}), converted to metric tonnes per hectare.` : yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
-        noYield ? (yieldSourceMode === 'measured' ? `${noYield} farms have no measured yield and are not counted` : `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)`) : '',
-        outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
-        ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
-        ycState.failedAreas ? `${ycState.failedAreas} area(s) failed: ${ycState.lastError}` : '',
-        ycState.pending ? `${ycState.pending} loaded farms have no yield yet` : '',
-    ].filter(Boolean).join('\n');
+    updateYieldStats();
 }
 
 // Crop filter selector (left panel): lists the main crop types found in the loaded fields.
@@ -5357,7 +5380,7 @@ async function openYieldChart() {
     await ensureCubes();
     ycDialog.hidden = false;
     ycDialog.classList.add('loading'); // just the progress text until the data is ready
-    ycState.mode = 'yield';
+    ycState.mode = DEMO ? 'optimum' : 'yield'; // the demo opens the tool on its Optimum tab
     fillYieldChartCrops();
     const run = ++ycState.run;
     ycState.points = []; ycState.cells = 0; ycState.skipped = 0; ycState.failedAreas = 0; ycState.lastError = '';
@@ -5552,7 +5575,7 @@ map.on('pointermove', (event) => {
     map.getTargetElement().style.cursor = feature ? 'pointer' : '';
     if (!feature) { farmTip.hidden = true; return; }
     const crop = feature.get('CROP');
-    farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(feature.get('FARM_NAME') || 'Farm'))}</div>`
+    farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(farmName(feature) || 'Farm'))}</div>`
         + (crop ? `<div class="tip-sub">${escapeHtml(String(crop))}</div>` : '')
         + '<div class="hint">Click to open</div>';
     farmTip.style.left = `${event.originalEvent.clientX + 14}px`;
@@ -5840,8 +5863,8 @@ function agentRecap() {
     const b = (t) => `<b>${t}</b>`;
     const st = agentState.sites;
     const nCrop = farmCropFilter ? filteredFarms().length : 0;
-    const farms = farmCropFilter ? `${b(nCrop.toLocaleString('en-US') + ' ' + escapeHtml(farmCropFilter.toLowerCase()) + ' farms')} that supply the Star of the West mill`
-        : st ? `${b(st.n.toLocaleString('en-US') + ' farms')} that supply the Star of the West mill` : 'the farms that supply the Star of the West mill';
+    const farms = farmCropFilter ? `${b(nCrop.toLocaleString('en-US') + ' ' + escapeHtml(farmCropFilter.toLowerCase()) + ' farms')} that supply the ${MILL_NAME} mill`
+        : st ? `${b(st.n.toLocaleString('en-US') + ' farms')} that supply the ${MILL_NAME} mill` : `the farms that supply the ${MILL_NAME} mill`;
     const crop = farmCropFilter ? '' : `, with ${b('all crops')}`;
     const yieldBy = yieldSourceMode === 'measured' ? `${b('measured yield')} (the ${escapeHtml(String(measuredField))} column, in metric tonnes per hectare)` : `the ${b('satellite yield assessment')} (${escapeHtml(yieldMetricDef().chip)})`;
     const cells = cellGroups(gridSizeMeters || SECTION_M).size;
@@ -5877,8 +5900,8 @@ function downloadReportPDF() {
         + '.ag-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px}.ag-stat span{display:block;color:#999;font-size:10px;text-transform:uppercase;letter-spacing:.04em}.ag-stat b{font-size:18px;color:#222}.ag-stat i{display:block;font-size:11px;font-style:normal;color:#999}'
         + '.ag-nc{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px}.ag-nc>div{display:flex;align-items:center;gap:8px}.ag-nc svg{color:#2e6b4f}.ag-sec-n{margin-top:8px;font-size:12px;color:#999}'
         + '.ag-logo{height:34px;width:auto;color:#2c4a6e;margin-top:18px;display:block}p{margin:0 0 8px}';
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Star of the West restoration summary</title><style>${css}</style></head><body>`
-        + `<h1>Restoration strategy summary</h1><div class="d">Star of the West, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</div>`
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${MILL_NAME} restoration summary</title><style>${css}</style></head><body>`
+        + `<h1>Restoration strategy summary</h1><div class="d">${MILL_NAME}, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</div>`
         + `<p>${recap.innerHTML}</p>${body}${restorLogoSvg()}</body></html>`;
     const fr = document.createElement('iframe');
     fr.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
@@ -5908,7 +5931,7 @@ const AGENT_TURNS = [
     {
         id: 'sites', work: 'Finding your farms',
         async prepare() {
-            if (!current_user && !agentState.demo) { agentState.waiting = true; return { html: 'Hi. Sign in (top right) and I will find the farms that supply the Star of the West mill.', replies: [] }; }
+            if (!current_user && !agentState.demo) { agentState.waiting = true; return { html: `Hi. Sign in (top right) and I will find the farms that supply the ${MILL_NAME} mill.`, replies: [] }; }
             agentState.waiting = false;
             if (!agentState.sites) {
                 agentUi.thread.innerHTML = agentWork('Finding your farms');
@@ -5918,7 +5941,7 @@ const AGENT_TURNS = [
             }
             const st = agentState.sites;
             const top = st.crops.slice(0, 3).map(([c, ha]) => `${escapeHtml(c.toLowerCase())}`).join(', ') + (st.crops.length > 3 ? ` and ${st.crops.length - 3} other crop${st.crops.length - 3 > 1 ? 's' : ''}` : '');
-            return { html: `Hi. I found <b>${st.n.toLocaleString('en-US')} farms</b> supplying the Star of the West mill, about <b>${fmtHa(st.ha)} ha</b>${top ? ` of ${top}` : ''}. Shall I analyse these, or do you want to bring your own?`,
+            return { html: `Hi. I found <b>${st.n.toLocaleString('en-US')} farms</b> supplying the ${MILL_NAME} mill, about <b>${fmtHa(st.ha)} ha</b>${top ? ` of ${top}` : ''}. Shall I analyse these, or do you want to bring your own?`,
                 replies: ['Use these farms', 'Upload my own'] };
         },
         async apply(reply) {
@@ -6174,7 +6197,7 @@ function renderDataTable() {
     if (!tableState.hidden) tableState.hidden = new Set(cols.filter((c) => TABLE_SENSITIVE.test(c.name)).map((c) => c.name));
     const shown = cols.filter((c) => !tableState.hidden.has(c.name));
     const q = tableState.search.trim().toLowerCase();
-    let rows = feats.map((f) => ({ f, p: f.getProperties() }));
+    let rows = feats.map((f) => ({ f, p: DEMO ? { ...f.getProperties(), FARM_NAME: farmName(f), FIELD_ID: farmId(f) } : f.getProperties() }));
     if (q) rows = rows.filter(({ p }) => shown.some((c) => String(p[c.name] ?? '').toLowerCase().includes(q)));
     if (tableState.sort) {
         // Default rule for every column: values that are numbers (or numbers stored as text) sort by number, anything else sorts as text; blanks go last.
@@ -6313,6 +6336,61 @@ async function agentJump(id) {
 }
 window.agentJump = agentJump;
 { const step = new URLSearchParams(window.location.search).get('step'); if (step) agentJump(step); }
+
+// ---- Demo mode (?demo=1) -------------------------------------------------------------------------------------------------------
+// Opens on a lookalike of the Restor site (the network of sites in yellow, one "Restor Intelligence" button). While that screen
+// is up the tool finds the farms and loads the satellite data, so the button opens the agent on its first message with nothing left
+// to wait for (the early steps are then clicked through by hand). Without the flag nothing here runs.
+let demoSavedView = null, demoHiddenLayers = [];
+function demoShowLanding() {
+    const box = document.getElementById('demo-landing');
+    if (!box.querySelector('.dl-logo svg')) box.querySelector('.dl-logo').innerHTML = restorLogoSvg(54, 32);
+    document.getElementById('dl-count').textContent = farmSource.getFeatures().length.toLocaleString();
+    // only the base map and the site outlines stay on show behind the landing screen
+    demoHiddenLayers = map.getLayers().getArray().filter((l) => l !== farmLayer && (l.getZIndex() || 0) >= OVERLAY_Z_INDEX && l.getVisible());
+    demoHiddenLayers.forEach((l) => l.setVisible(false));
+    const view = map.getView();
+    demoSavedView = { center: view.getCenter(), zoom: view.getZoom() };
+    // frame the main cluster of sites: the middle 80% on each axis, so a few far-off outliers do not zoom the map right out
+    const pts = farmSource.getFeatures().map((f) => { const e = f.getGeometry().getExtent(); return [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2]; });
+    if (pts.length) {
+        const cut = (k) => { const v = pts.map((p) => p[k]).sort((x, y) => x - y); return [v[Math.floor(v.length * 0.1)], v[Math.min(v.length - 1, Math.ceil(v.length * 0.9) - 1)]]; };
+        const [x0, x1] = cut(0), [y0, y1] = cut(1);
+        view.fit([x0, y0, x1, y1], { padding: [100, 60, 60, 340], duration: 0 });
+    }
+    demoState.landing = true; farmLayer.changed();
+    document.body.classList.add('demo-landing');
+    box.hidden = false;
+    const btn = document.getElementById('demo-start');
+    btn.disabled = false; box.classList.remove('loading');
+}
+function demoStart() {
+    const box = document.getElementById('demo-landing');
+    demoState.landing = false;
+    demoHiddenLayers.forEach((l) => l.setVisible(true)); demoHiddenLayers = [];
+    farmLayer.changed();
+    box.hidden = true;
+    const badge = document.getElementById('demo-badge');
+    if (!badge.querySelector('svg')) badge.querySelector('.db-logo').innerHTML = restorLogoSvg(34, 20);
+    badge.hidden = false;
+    document.body.classList.remove('demo-landing');
+    // the map stays on the framed overview of all the sites (it does not fly back to the tool's usual starting view)
+}
+document.getElementById('demo-start').addEventListener('click', demoStart);
+async function demoInit() {
+    const box = document.getElementById('demo-landing');
+    while (!current_user) await new Promise((r) => window.addEventListener('sotw-auth', r, { once: true })); // the sign-in button stays available until then
+    document.body.classList.add('demo-landing');
+    demoState.landing = true; farmLayer.changed();
+    box.classList.add('loading'); box.hidden = false;
+    document.getElementById('demo-start').disabled = true;
+    // the agent starts at its first message as usual; wait here until it has found the farms, so there is no "Finding your farms" wait on video
+    for (let i = 0; i < 180 && !(agentState.sites && !agentState.busy); i++) await new Promise((r) => setTimeout(r, 500));
+    try { await ensureCubes(); } catch (e) { console.warn('Demo: satellite data not preloaded', e); }
+    demoShowLanding();
+}
+if (DEMO) demoInit();
+if (IS_LOCAL_DEV) window.__demo = { show: demoShowLanding, start: demoStart };
 if (IS_LOCAL_DEV) {
     // Test hook (localhost only): pretend a few sites are loaded so the conversation can be tried without signing in.
     window.__agent = { map, state: agentState, turns: AGENT_TURNS, show: agentShow, async cube() { return cubeBoundsLonLat(await loadNdviData()); }, demo() {

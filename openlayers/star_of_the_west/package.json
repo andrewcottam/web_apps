@@ -13,6 +13,7 @@
     },
     "scripts": {
         "start": "vite",
-        "build": "vite build"
+        "build": "vite build",
+        "build:demo": "vite build --base /web_apps/openlayers/prairie_gold/ --outDir ../prairie_gold --emptyOutDir"
     }
 }
