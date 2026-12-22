@@ -647,8 +647,15 @@ const YIELD_METRIC_DEFS = [
     { key: 'peak', label: 'Peak NDVI', chip: 'peak NDVI', how: 'the peak NDVI of each farm, the highest value across its cloud-free satellite scenes', tip: 'The highest NDVI on the chart across all years, and the year it occurs' },
     { key: 'avgpeak', label: 'Avg annual peak', chip: 'average annual peak', how: 'the average annual peak NDVI of each farm, the highest value in each year\u2019s cloud-free scenes, averaged over the years', tip: 'Each year’s highest NDVI, averaged over the years' },
     { key: 'area', label: 'Avg annual area', chip: 'average annual area', how: 'the average annual area under the NDVI curve of each farm: the area between the curve and straight lines joining the seasonal minima, each season counted in its harvest year, averaged over the years', tip: 'The area under each growing season, counted in its harvest year (even if it began the year before), averaged over the years' },
+    { key: 'season', label: 'Growing-season area', chip: 'growing-season area', how: 'the area under each farm\u2019s NDVI curve inside its crop\u2019s growing season only, averaged over the years', tip: 'NDVI area inside the crop\u2019s growing season only (wheat 1 April to 15 July, maize and beans June to September), averaged over the years' },
 ];
 let yieldMetricKey = 'area'; // average annual area
+// The growing-season metric is shown on the charts as a productivity index (100 = the average farm), in proportion to
+// the metric, so that the scaling does not decide where a production peak falls.
+const isSeasonMetric = () => yieldMetricKey === 'season';
+const isIndexMetric = () => yieldSourceMode === 'satellite' && isSeasonMetric();
+const metricUnit = () => (yieldMetricKey === 'area' || yieldMetricKey === 'season' ? 'NDVI-days' : '');
+const metricText = (v) => (metricUnit() ? String(Math.round(v)) : v.toFixed(3));
 const yieldMetricDef = () => YIELD_METRIC_DEFS.find((m) => m.key === yieldMetricKey) || YIELD_METRIC_DEFS[0];
 const DAY_MS = 86400000;
 // Area under the NDVI curve, above straight lines joining the seasonal minima, in NDVI-days. It is measured on the whole
@@ -732,8 +739,36 @@ function seasonArea(pts) {
     const years = harvestSeasons(pts);
     return years ? [...years.values()].reduce((a, e) => a + e.area, 0) / years.size : null;
 }
-// All three metrics for one NDVI series: obs = [{ t: ms, v }] in time order.
-function yieldStats(obs) {
+// Growing season of each crop as [month from 0, day] pairs. Starting values, not yet checked against Michigan crop calendars.
+// Beans are given the soybean window. Other crops have no window, so no value in the growing-season metrics.
+function cropWindow(crop) {
+    if (/wheat/i.test(crop)) return [[3, 1], [6, 15]];
+    if (/corn|maize|bean|soy/i.test(crop)) return [[5, 1], [8, 30]];
+    return null;
+}
+// Area under a curve inside the window of each year, in index-days, averaged over the years. pts = [[days, value], ...] in
+// time order. A year counts only with at least 3 clear scenes in the window, the first and last within 30 days of its ends.
+function windowArea(pts, win) {
+    if (!win || !pts.length) return null;
+    const years = new Set(pts.map((p) => new Date(p[0] * DAY_MS).getUTCFullYear()));
+    let sum = 0, n = 0;
+    for (const y of years) {
+        const [start, end] = win.map(([m, d]) => Date.UTC(y, m, d) / DAY_MS);
+        const inside = pts.filter((p) => p[0] >= start && p[0] <= end);
+        if (inside.length < 3 || inside[0][0] - start > 30 || end - inside[inside.length - 1][0] > 30) continue;
+        // the value on the window's edge: between the scenes either side of it (held flat if there is none outside)
+        const edge = (t, near) => {
+            const out = t === start ? pts[pts.indexOf(near) - 1] : pts[pts.indexOf(near) + 1];
+            return out && out[0] !== near[0] ? [t, out[1] + ((near[1] - out[1]) * (t - out[0])) / (near[0] - out[0])] : [t, near[1]];
+        };
+        const line = [edge(start, inside[0]), ...inside, edge(end, inside[inside.length - 1])];
+        for (let i = 1; i < line.length; i++) sum += ((line[i - 1][1] + line[i][1]) / 2) * (line[i][0] - line[i - 1][0]);
+        n++;
+    }
+    return n ? { value: sum / n, n } : null;
+}
+// All the metrics for one series: obs = [{ t: ms, v: NDVI }] in time order, and the farm's crop.
+function yieldStats(obs, crop) {
     const byYear = {};
     for (const o of obs) {
         if (!Number.isFinite(o.v)) continue;
@@ -751,7 +786,9 @@ function yieldStats(obs) {
     if (peak === null) return null;
     const all = obs.filter((o) => Number.isFinite(o.v)).map((o) => [o.t / DAY_MS, o.v]);
     const seasons = harvestSeasons(all);
-    return { peak, peakYear, avgPeak: sumPeak / nPeak, nYears: nPeak, area: seasonArea(all), nAreaYears: seasons ? seasons.size : 0 };
+    const win = cropWindow(crop);
+    return { peak, peakYear, avgPeak: sumPeak / nPeak, nYears: nPeak, area: seasonArea(all), nAreaYears: seasons ? seasons.size : 0,
+        season: windowArea(all, win) };
 }
 // Puts the chosen metric's value on a field (yieldValue, with a short note beside it: the year, the number of years or the unit).
 function applyYieldMetric(f) {
@@ -761,7 +798,8 @@ function applyYieldMetric(f) {
     if (st) {
         if (yieldMetricKey === 'peak') { v = st.peak; note = String(st.peakYear); }
         else if (yieldMetricKey === 'avgpeak') { v = st.avgPeak; note = `${st.nYears} yr${st.nYears === 1 ? '' : 's'}`; }
-        else { v = st.area; note = 'NDVI-days'; }
+        else if (yieldMetricKey === 'area') { v = st.area; note = 'NDVI-days'; }
+        else { const w = st[yieldMetricKey]; if (w) { v = w.value; note = `${metricUnit()} \u00b7 ${w.n} yr${w.n === 1 ? '' : 's'}`; } }
     }
     f.set('yieldValue', Number.isFinite(v) ? v : null);
     f.set('yieldYear', note);
@@ -871,7 +909,7 @@ const YIELD_RAMP = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#91cf60', '#1a9
 // highest, recomputed as fields are computed (see updateYieldDomain).
 const YIELD_DOMAIN = [0.6, 0.95];
 const yieldState = { on: false, cubeReady: false };
-const yieldScale = { lo: 0, hi: 1 }; // lowest and highest value of the chosen metric among the fields (to scale the area metric to t/ha)
+const yieldScale = { lo: 0, hi: 1, mean: 1 }; // lowest and highest value of the chosen metric among the fields (to scale the area metric to t/ha)
 
 const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
@@ -888,14 +926,16 @@ const farmSelectedNoFill = new Style({ stroke: new Stroke({ color: '#ffffff', wi
 const farmSelectedThin = new Style({ stroke: new Stroke({ color: '#ffffff', width: 1 }) });
 const yieldStyleCache = {};
 function updateYieldDomain() {
-    let lo = Infinity, hi = -Infinity;
+    let lo = Infinity, hi = -Infinity, sum = 0, n = 0;
     for (const f of farmSource.getFeatures()) {
         if (!farmMatchesCrop(f)) continue;
         const v = f.get('yieldValue');
         if (typeof v !== 'number') continue;
+        sum += v; n++;
         if (v < lo) lo = v;
         if (v > hi) hi = v;
     }
+    if (n) yieldScale.mean = sum / n;
     if (!(hi > lo)) return;
     yieldScale.lo = lo; yieldScale.hi = hi;
     YIELD_DOMAIN[0] = lo;
@@ -929,14 +969,14 @@ function farmFieldStyle(feature) {
 
 // Site area comes from the FlatGeobuf ACRES attribute (see fieldAreaHa); this returns the
 // peak NDVI (and its year) for one field polygon (lon/lat).
-function computeFieldYield(ndviData, geometry) {
+function computeFieldYield(ndviData, geometry, crop) {
     if (!ensureProjectionRegistered(ndviData.crs)) return null;
     const polygon = geometry.clone();
     if (ndviData.crs !== 'EPSG:4326') polygon.transform('EPSG:4326', ndviData.crs);
     const observations = computeObservations(ndviData, polygon);
     // outside = no cube pixel centres under the farm; otherwise pixels exist but every scene was cloudy / masked.
     if (observations.length === 0) return { stats: null, outside: computeObservations.lastPixels === 0 };
-    return { stats: yieldStats(observations.map((o) => ({ t: o.date.getTime(), v: o.ndvi }))) };
+    return { stats: yieldStats(observations.map((o) => ({ t: o.date.getTime(), v: o.ndvi })), crop) };
 }
 
 const HA_PER_ACRE = 0.40468564224;
@@ -991,7 +1031,7 @@ function updateYieldReadout(feature) {
         items.push(yItem(feature.get('yieldOutside') ? 'Outside data cube' : 'No clear scenes'));
     } else {
         const chip = `<span class="ndvi-chip" style="background:${YIELD_RAMP[yieldColorIndex(v)]}"></span>`;
-        items.push(yItem(`${chip}<b>${yieldMetricKey === 'area' ? Math.round(v) : v.toFixed(3)}</b><span class="info-year">${escapeHtml(String(feature.get('yieldYear') || ''))}</span>`));
+        items.push(yItem(`${chip}<b>${metricText(v)}</b><span class="info-year">${escapeHtml(String(feature.get('yieldYear') || ''))}</span>`));
     }
     infoEl.innerHTML = items.join('');
 }
@@ -1004,6 +1044,7 @@ function setYieldMetric(key) {
     updateYieldDomain();
     farmLayer.changed();
     updateYieldReadout(selectedFarmFeature);
+    if (currentAnalysis && document.getElementById('ndvi-chart')) applyRestingHighlight();
     ycRedrawIfOpen();
     refreshToolCards();
 }
@@ -1044,7 +1085,7 @@ async function computeYieldForLoadedFields(selectedFeature) {
     const ndviData = await loadNdviData();
     yieldState.cubeReady = true;
     if (selectedFeature && selectedFeature.get('yieldValue') === undefined) {
-        storeFieldYield(selectedFeature, computeFieldYield(ndviData, selectedFeature.getGeometry()));
+        storeFieldYield(selectedFeature, computeFieldYield(ndviData, selectedFeature.getGeometry(), farmMainCrop(selectedFeature)));
     }
     updateYieldDomain();
     updateYieldReadout(selectedFeature);
@@ -1056,7 +1097,7 @@ async function computeYieldForLoadedFields(selectedFeature) {
             const todo = farmSource.getFeatures().filter((f) => f.get('yieldValue') === undefined);
             if (todo.length === 0) break;
             for (const f of todo.slice(0, 4)) {
-                storeFieldYield(f, computeFieldYield(ndviData, f.getGeometry()));
+                storeFieldYield(f, computeFieldYield(ndviData, f.getGeometry(), farmMainCrop(f)));
             }
             updateYieldDomain();
             farmLayer.changed();
@@ -3196,6 +3237,7 @@ function setYearHovered(year) {
 function drawSeasonOverlay(year) {
     document.getElementById('ndvi-season-overlay')?.remove();
     const svg = document.getElementById('ndvi-chart');
+    if (svg && isSeasonMetric() && currentAnalysis && chartConfig.valueMode === 'absolute') { drawWindowOverlay(svg, year); return; }
     if (!svg || yieldMetricKey !== 'area' || !currentAnalysis || chartConfig.valueMode !== 'absolute') return;
     const all = currentAnalysis.observations.filter((d) => Number.isFinite(d.ndvi)).sort((x, y) => x.date - y.date);
     const pts = all.map((d) => [d.date.getTime() / DAY_MS, d.ndvi]);
@@ -3258,6 +3300,33 @@ function drawSeasonOverlay(year) {
     el.id = 'ndvi-season-overlay';
     el.setAttribute('pointer-events', 'none');
     el.innerHTML = shapes;
+    svg.insertBefore(el, document.getElementById('ndvi-selection-ring'));
+}
+
+// For the growing-season area: shade under the highlighted year's curve inside the crop's window, which is what is counted
+// for that year, and label it. Nothing is shaded for a year with too few clear scenes in the window, as it is left out.
+function drawWindowOverlay(svg, year) {
+    const win = selectedFarmFeature && cropWindow(farmMainCrop(selectedFarmFeature));
+    const points = pointsForYear(currentAnalysis.observations, year);
+    const counted = windowArea(points.map(({ d }) => [d.date.getTime() / DAY_MS, d.ndvi]).filter((p) => Number.isFinite(p[1])), win);
+    if (!counted) return;
+    const { yMin, yMax } = computeYDomain(currentAnalysis.observations, currentYears());
+    const values = plotValuesFromEffective(buildYearPlotPoints(points));
+    const px = points.map(({ d }, k) => ({ x: chartXToPx(dayOfYear(d.date)), y: chartYToPx(values[k], yMin, yMax) }));
+    const f = (v) => v.toFixed(1);
+    const [x0, x1] = win.map(([m, d]) => chartXToPx(dayOfYear(new Date(Date.UTC(year, m, d)))));
+    const floor = chartYToPx(Math.max(0, yMin), yMin, yMax);
+    const last = px[px.length - 1];
+    // the whole year's area down to zero (held flat to the window's edges), cut to the window
+    const path = `M${f(x0)},${f(floor)} L${f(x0)},${f(px[0].y)} L${f(px[0].x)},${f(px[0].y)} ${monotoneCubicSegments(px).map((c) => `C${f(c.cp1x)},${f(c.cp1y)} ${f(c.cp2x)},${f(c.cp2y)} ${f(c.x2)},${f(c.y2)}`).join(' ')} L${f(x1)},${f(last.y)} L${f(x1)},${f(floor)} Z`;
+    const color = yearColor(currentYears().indexOf(year));
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    el.id = 'ndvi-season-overlay';
+    el.setAttribute('pointer-events', 'none');
+    el.innerHTML = `<clipPath id="ndvi-window-clip"><rect x="${f(x0)}" y="0" width="${f(x1 - x0)}" height="${f(floor)}"/></clipPath>`
+        + `<path d="${path}" fill="${color}" fill-opacity="0.22" clip-path="url(#ndvi-window-clip)"/>`
+        + [x0, x1].map((x) => `<line x1="${f(x)}" x2="${f(x)}" y1="${f(chartYToPx(yMax, yMin, yMax))}" y2="${f(floor)}" stroke="${color}" stroke-width="1" stroke-dasharray="4,3"/>`).join('')
+        + `<text x="${f((x0 + x1) / 2)}" y="${f(floor - 8)}" text-anchor="middle" font-size="11" font-weight="600" fill="#333" stroke="#fff" stroke-width="3" paint-order="stroke">${Math.round(counted.value)} NDVI-days</text>`;
     svg.insertBefore(el, document.getElementById('ndvi-selection-ring'));
 }
 
@@ -3900,6 +3969,11 @@ async function computeDesignYield(d) {
         const pts = years.map(() => []);
         for (const t of clearT) { const v = data[t * ny * nx + idx]; if (v === v) pts[yi[t]].push([dayOf[t], v]); }
         if (yieldMetricKey === 'area') { const area = seasonArea(pts.flat()); return (cache[idx] = area === null ? NaN : area); }
+        if (isSeasonMetric()) {
+            // the window of the crop being analysed (wheat, the mill's crop, if all crops are shown)
+            const w = windowArea(pts.flat(), cropWindow(farmCropFilter) || cropWindow('wheat'));
+            return (cache[idx] = w ? w.value : NaN);
+        }
         let best = -Infinity, sum = 0, cnt = 0;
         for (const p of pts) {
             if (!p.length) continue;
@@ -5082,6 +5156,8 @@ function prefetchForestCover() {
 // Indicative conversion of the yield proxy (peak NDVI) to tonnes per hectare: a straight line between two points
 // (by default NDVI 0.60 = 1 t/ha to NDVI 0.95 = 5 t/ha). Not calibrated; replace with ground data later.
 function ndviToTonnes(ndvi) {
+    // Growing-season metrics: in proportion to the metric, the average farm being 3 t/ha (a placeholder, used where tonnes are needed).
+    if (isIndexMetric()) return yieldScale.mean > 0 ? (3 * ndvi) / yieldScale.mean : 0;
     const { ndviLow, ndviHigh, tLow, tHigh } = CONSTANTS;
     // The area metric is not an NDVI: stretch its range among the fields onto the same NDVI range first.
     if (yieldSourceMode === 'satellite' && yieldMetricKey === 'area' && yieldScale.hi > yieldScale.lo) ndvi = ndviLow + (ndvi - yieldScale.lo) / (yieldScale.hi - yieldScale.lo) * (ndviHigh - ndviLow);
@@ -5090,6 +5166,9 @@ function ndviToTonnes(ndvi) {
 
 // A farm's yield proxy in t/ha: a measured yield already is; a satellite value is converted.
 function tonnesPerHa(v) { return yieldSourceMode === 'measured' ? v : ndviToTonnes(v); }
+// What the yield and production charts plot: t/ha and t/km2, or for the growing-season metrics a productivity index.
+function chartYield(v) { return isIndexMetric() ? (100 * v) / yieldScale.mean : tonnesPerHa(v); }
+const productionFactor = () => (isIndexMetric() ? 1 : 100); // t/ha x 100 ha/km2; an index stays an index
 
 function yieldForestPoints(size) {
     const entry = forestByGrid[size];
@@ -5101,7 +5180,7 @@ function yieldForestPoints(size) {
         if (typeof v !== 'number') continue;
         const forest = entry && entry.values.get(farmKey(f));
         if (forest === undefined || forest === null) { skipped++; continue; }
-        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: f.get('FARM_NAME'), id: f.get('FIELD_ID'), feature: f, features: [f] });
+        points.push({ forest, ndvi: v, value: chartYield(v), name: f.get('FARM_NAME'), id: f.get('FIELD_ID'), feature: f, features: [f] });
     }
     Object.assign(ycState, {
         points, skipped, cells: entry ? new Set(points.map((p) => entry.cellOfFarm.get(farmKey(p.feature)))).size : 0,
@@ -5134,7 +5213,7 @@ function cellGroups(size) {
 function yieldCurveFit(size) {
     const cells = [...cellGroups(size).values()];
     if (cells.length < 3) return null;
-    const xs = cells.map((g) => g.forest), ys = cells.map((g) => tonnesPerHa(g.sumWV / g.sumW));
+    const xs = cells.map((g) => g.forest), ys = cells.map((g) => chartYield(g.sumWV / g.sumW));
     const n = xs.length, mx = xs.reduce((a, v) => a + v, 0) / n, my = ys.reduce((a, v) => a + v, 0) / n;
     let sxx = 0, sxy = 0;
     for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
@@ -5147,7 +5226,7 @@ function productionPoints(size) {
     // Tonnes per km2 (1 km2 = 100 ha), so cells of different size (BLM sections are about 2.6 km2)
     // are directly comparable: mean yield (t/ha) x 100 x non-forest share.
     ycState.points = [...groups.values()].map((g) => ({
-        forest: g.forest, ndvi: g.sumWV / g.sumW, value: tonnesPerHa(g.sumWV / g.sumW) * 100 * (1 - g.forest),
+        forest: g.forest, ndvi: g.sumWV / g.sumW, value: chartYield(g.sumWV / g.sumW) * productionFactor() * (1 - g.forest),
         name: `Cell ${String(g.gid).slice(-5)}`, id: `${g.features.length} farm${g.features.length === 1 ? '' : 's'}`,
         feature: g.features[0], features: g.features, ha: g.ha,
     }));
@@ -5318,8 +5397,8 @@ function updateYieldStats() {
     document.getElementById('yield-chart-stats').title = [
         `${label} cells`,
         totalFarmsInFile ? `${loaded.length} of the ${totalFarmsInFile} farms in the file lie inside the NDVI cube` : '',
-        prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
-        yieldSourceMode === 'measured' ? `Yield is measured (${measuredField}), converted to metric tonnes per hectare.` : yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
+        isIndexMetric() ? 'Productivity index: 100 is the average farm, in proportion to the metric. Not calibrated to tonnes.' : prod ? 'Total production per km\u00b2 = mean yield (t/ha) \u00d7 100 ha/km\u00b2 \u00d7 (1 \u2212 natural vegetation share). Per km\u00b2 so BLM sections (about 2.6 km\u00b2) and 1 km / 2 km cells are comparable.' : '',
+        isIndexMetric() ? '' : yieldSourceMode === 'measured' ? `Yield is measured (${measuredField}), converted to metric tonnes per hectare.` : yieldMetricKey === 'area' ? `Yield t/ha is indicative: ${yieldMetricDef().chip} (the lowest farm value = ${CONSTANTS.tLow} t/ha, the highest = ${CONSTANTS.tHigh} t/ha, not calibrated).` : `Yield t/ha is indicative: ${yieldMetricDef().chip} ${CONSTANTS.ndviLow.toFixed(2)} = ${CONSTANTS.tLow} t/ha, ${CONSTANTS.ndviHigh.toFixed(2)} = ${CONSTANTS.tHigh} t/ha (not calibrated).`,
         noYield ? (yieldSourceMode === 'measured' ? `${noYield} farms have no measured yield and are not counted` : `${noYield} farms inside the cube have no usable NDVI (every scene cloud-masked at the current cloud threshold)`) : '',
         outsideN ? `${outsideN} loaded farms lie outside the NDVI cube and are not counted` : '',
         ycState.skipped ? `${ycState.skipped} skipped (no cell or land-cover data)` : '',
@@ -5367,7 +5446,7 @@ function drawPointsChart(cv, pointAlpha) {
     ctx.fillStyle = '#333'; ctx.textAlign = 'center';
     ctx.fillText('Natural vegetation cover (%)', L + (cssW - L - R) / 2, cssH - 13);
     ctx.save(); ctx.translate(11, T + (cssH - T - B) / 2); ctx.rotate(-Math.PI / 2);
-    ctx.fillText(prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
+    ctx.fillText(isIndexMetric() ? (prod ? 'Production index' : 'Productivity index') : prod ? 'Total production (t/km\u00b2)' : 'Yield (t/ha)', 0, 0); ctx.restore();
     ctx.fillStyle = 'rgba(44, 74, 110, 0.45)';
     const hit = pts.map((p) => ({ cx: px(p.x), cy: py(p.y), p }));
     if (cv === ycCanvas) ycState.hit = hit;
@@ -5395,7 +5474,7 @@ function drawPointsChart(cv, pointAlpha) {
             for (let k = 0; k <= 60; k++) {
                 const x = xa + (xb - xa) * k / 60, u = x / 100;
                 const yv = fit[0] + fit[1] * u + fit[2] * u * u;
-                const X = px(x), Y = py(prod ? yv * 100 * (1 - u) : yv);
+                const X = px(x), Y = py(prod ? yv * productionFactor() * (1 - u) : yv);
                 if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
             }
             ctx.stroke();
@@ -5480,7 +5559,7 @@ function ycApplyHover(h, showTip = true) {
     ycCanvas.style.cursor = h && showTip ? 'pointer' : '';
     if (h && showTip) {
         const { name, id, value, forest } = h.p;
-        const val = ycState.mode === 'production' ? `${Math.round(value)} t/km\u00b2` : `${value.toFixed(2)} t/ha`;
+        const val = isIndexMetric() ? `${ycState.mode === 'production' ? 'Production' : 'Productivity'} index ${Math.round(value)}` : ycState.mode === 'production' ? `${Math.round(value)} t/km\u00b2` : `${value.toFixed(2)} t/ha`;
         // Title largest; the ID line and the value line share one smaller size (muted vs normal colour).
         ycTip.innerHTML = `<div style="font-size:13px">${escapeHtml(String(name || 'Unnamed farm'))}</div>`
             + (id ? `<div style="font-weight:400;font-size:11px;color:#888;margin-top:3px">${escapeHtml(String(id))}</div>` : '')
@@ -5632,8 +5711,7 @@ function yieldTipLine(feature) {
     if (!yieldState.on || typeof v !== 'number') return '';
     let text;
     if (yieldSourceMode === 'measured') text = `Measured yield: <b>${v.toFixed(2)} t/ha</b>`;
-    else if (yieldMetricKey === 'area') text = `${yieldMetricDef().label}: <b>${Math.round(v)} NDVI-days</b>`;
-    else text = `${yieldMetricDef().label}: <b>${v.toFixed(3)}</b>`;
+    else text = `${yieldMetricDef().label}: <b>${metricText(v)}${metricUnit() ? ` ${metricUnit()}` : ''}</b>`;
     return `<div class="tip-sub">${text}</div>`;
 }
 // Small summary tooltip when hovering a farm boundary on the map.

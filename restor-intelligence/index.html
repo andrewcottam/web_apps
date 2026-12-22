@@ -1051,7 +1051,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/restor-intelligence/assets/index-D13sERt8.js"></script>
+  <script type="module" crossorigin src="/web_apps/restor-intelligence/assets/index-BkFrlXwP.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/restor-intelligence/assets/index-CmhLOP92.css">
 </head>
 
@@ -1222,6 +1222,7 @@
       <ol>
         <li>Every 10 m pixel inside the farm boundary is averaged, date by date, using the Sentinel-2 NDVI data cube. Cloud-masked pixels are skipped.</li>
         <li>The farm's value is the highest of those per-date values across all years, which is the highest point on its NDVI chart. The year it occurs in is shown next to it. The map colours run from red (low) to green (high).</li>
+        <li><b>Growing-season area</b> (chosen in the satellite yield assessment) instead takes the area under each year's curve inside the crop's growing season (winter wheat 1 April to 15 July; maize and beans 1 June to 30 September), averaged over the years. On the farm's chart that part is shaded for the highlighted year. A year needs at least 3 clear scenes, reaching to within 30 days of both ends. The charts show it as a productivity index (100 = the average farm), not t/ha; where tonnes are needed the average farm is assumed to give 3 t/ha.</li>
       </ol>
       <p>Farms outside the area covered by the data cube have no value.</p>
 
