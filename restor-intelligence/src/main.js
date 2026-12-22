@@ -4917,23 +4917,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!visibleYears.has(year)) return; // nothing to highlight if it's toggled off
         setYearHovered(year);
     });
-    // Small pop-up with the date and NDVI value of the hovered time-series point.
-    const ndviPointTip = document.createElement('div');
-    ndviPointTip.id = 'ndvi-point-tip';
-    ndviPointTip.hidden = true;
-    document.body.appendChild(ndviPointTip);
+    // Small pop-up with the date and NDVI value of the hovered time-series point.    // Pointing at a marker shows its date and value in the line above the chart (a pop-up would cover the other markers).
+    const HINT = 'Click a marker to load that date\'s imagery';
+    const setHint = (text) => { const el = document.querySelector('#ndvi-panel-body .ndvi-chart-hint span'); if (el) el.textContent = text; };
     document.getElementById('ndvi-panel-body').addEventListener('mouseover', (event) => {
         const el = event.target.closest('.ndvi-marker, .ndvi-marker-hit');
         const d = el && currentAnalysis && currentAnalysis.observations[Number(el.dataset.index)];
-        if (!d || !Number.isFinite(d.ndvi)) { ndviPointTip.hidden = true; return; }
-        const r = el.getBoundingClientRect();
-        ndviPointTip.innerHTML = `<b>${d.ndvi.toFixed(3)}</b>${d.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`;
-        ndviPointTip.style.left = `${r.left + r.width / 2}px`;
-        ndviPointTip.style.top = `${r.top}px`;
-        ndviPointTip.hidden = false;
+        if (!d || !Number.isFinite(d.ndvi)) { setHint(HINT); return; }
+        setHint(`${d.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} \u00b7 NDVI ${d.ndvi.toFixed(3)}`);
     });
     document.getElementById('ndvi-panel-body').addEventListener('mouseout', (event) => {
-        if (event.target.closest('.ndvi-marker, .ndvi-marker-hit')) ndviPointTip.hidden = true;
+        if (event.target.closest('.ndvi-marker, .ndvi-marker-hit')) setHint(HINT);
     });
     document.getElementById('ndvi-panel-body').addEventListener('mouseout', (event) => {
         const leavingYearEl = event.target.closest('[data-year]');
@@ -5204,6 +5198,15 @@ function idealProduction(x) { // relative production (0-100) at x % natural vege
     if (x <= o) return 40 + 60 * (1 - ((o - x) / o) ** 2);
     return 100 * (1 - ((x - o) / (100 - o)) ** 1.6);
 }
+// The marker for the farm being pointed at: a coloured dot laid over the canvas.
+const ycPulse = document.createElement('div');
+ycPulse.id = 'yc-pulse'; ycPulse.hidden = true;
+function ycShowPulse(x, y) {
+    if (!ycPulse.parentElement) ycCanvas.parentElement.appendChild(ycPulse);
+    ycPulse.style.left = `${ycCanvas.offsetLeft + x}px`;
+    ycPulse.style.top = `${ycCanvas.offsetTop + y}px`;
+    ycPulse.hidden = false;
+}
 function drawOptimumChart(cv = ycCanvas) {
     const dpr = window.devicePixelRatio || 1;
     const cssW = ycCanvas.clientWidth, cssH = ycCanvas.clientHeight;
@@ -5263,6 +5266,21 @@ function drawOptimumChart(cv = ycCanvas) {
     ctx.fillStyle = '#4d7a63'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(text, lx, oy - 10);
     if (cv === ycCanvas) ycState.optHandle = { x: ox, y: oy, L, w: cssW - L - R };
+    // The farm hovered on the map: on the curve at the natural vegetation cover of its grid cell.
+    const farm = cv === ycCanvas ? ycState.mapFarm : null;
+    const forest = farm ? forestByGrid[gridSizeMeters || SECTION_M]?.values.get(farmKey(farm)) : undefined;
+    if (typeof forest === 'number') {
+        const pct = forest * 100, fx = px(pct), fy = py(idealProduction(pct));
+        ctx.strokeStyle = 'rgba(44, 74, 110, 0.5)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, cssH - B); ctx.stroke(); ctx.setLineDash([]);
+        ycShowPulse(fx, fy);
+        const label = `This farm: ${Math.round(pct)}% veg.`;
+        ctx.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'center';
+        const half = ctx.measureText(label).width / 2;
+        const tx = Math.min(Math.max(fx, L + half + 2), cssW - R - half);
+        ctx.strokeStyle = 'white'; ctx.lineWidth = 3; ctx.strokeText(label, tx, fy + 20);
+        ctx.fillStyle = '#2c4a6e'; ctx.fillText(label, tx, fy + 20);
+    }
     ctx.textBaseline = 'alphabetic';
     if (cv !== ycCanvas) return;
     ycNote.textContent = `Idealised curve for NE USA wheat (illustrative data)`;
@@ -5270,6 +5288,7 @@ function drawOptimumChart(cv = ycCanvas) {
 }
 
 function drawYieldChart() {
+    ycPulse.hidden = true; // whichever chart draws next puts it back
     const opt = ycState.mode === 'optimum';
     document.getElementById('yield-chart-crop-name').textContent = farmCropFilter || 'All crops';
     document.getElementById('yield-chart-opt').style.visibility = opt ? 'visible' : 'hidden'; // a modelling input, only relevant on the optimum step (hidden, not removed, so the layout doesn't shift)
@@ -5354,17 +5373,15 @@ function drawPointsChart(cv, pointAlpha) {
     if (cv === ycCanvas) ycState.hit = hit;
     ctx.save(); ctx.globalAlpha = pointAlpha;
     for (const p of pts) { ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 3, 0, Math.PI * 2); ctx.fill(); }
+    let ringedPoint = null;
     const sel = selectedFarmFeature && ycState.hit.find((h) => h.p.features.includes(selectedFarmFeature));
-    if (sel && (!ycState.hover || ycState.hover !== sel.p)) {
+    if (sel && (!ycState.hover || ycState.hover.features !== sel.p.features)) {
         ctx.fillStyle = '#d9541e'; ctx.strokeStyle = 'white'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(sel.cx, sel.cy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     if (ycState.hover) {
-        const hv = ycState.hit.find((h) => h.p === ycState.hover);
-        if (hv) {
-            ctx.fillStyle = '#d9541e'; ctx.strokeStyle = 'white'; ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.arc(hv.cx, hv.cy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        }
+        const hv = ycState.hit.find((h) => h.p.features === ycState.hover.features);
+        if (hv) ringedPoint = hv;
     }
     ctx.restore();
     // One relationship for both charts: a straight line through the grid cells' mean yields. The yield chart draws the line;
@@ -5384,6 +5401,7 @@ function drawPointsChart(cv, pointAlpha) {
             ctx.stroke();
         }
     }
+    if (ringedPoint && cv === ycCanvas) ycShowPulse(ringedPoint.cx, ringedPoint.cy);
     if (cv !== ycCanvas) return;
     updateYieldStats();
 }
@@ -5416,7 +5434,8 @@ async function openYieldChart() {
     await ensureCubes();
     ycDialog.hidden = false;
     ycDialog.classList.add('loading'); // just the progress text until the data is ready
-    ycState.mode = 'optimum'; // the tool opens on its Optimum tab
+    ycState.mode = 'yield'; // the tool opens on its Yield tab
+    ycState.mapFarm = null;
     fillYieldChartCrops();
     const run = ++ycState.run;
     ycState.points = []; ycState.cells = 0; ycState.skipped = 0; ycState.failedAreas = 0; ycState.lastError = '';
@@ -5466,17 +5485,14 @@ function ycApplyHover(h, showTip = true) {
         ycTip.innerHTML = `<div style="font-size:13px">${escapeHtml(String(name || 'Unnamed farm'))}</div>`
             + (id ? `<div style="font-weight:400;font-size:11px;color:#888;margin-top:3px">${escapeHtml(String(id))}</div>` : '')
             + `<div style="font-weight:400;font-size:11px;color:#444;margin-top:6px">${val} \u00b7 ${Math.round(forest * 100)}% veg.</div>`;
-        const rect = ycCanvas.getBoundingClientRect(), card = ycCanvas.parentElement.getBoundingClientRect();
         ycTip.hidden = false;
-        // Sit above the point when there's room (never over the step buttons), else below; stay inside the card.
-        const tw = ycTip.offsetWidth, th = ycTip.offsetHeight, gap = 10;
-        const px = rect.left - card.left + h.cx, py = rect.top - card.top + h.cy;
-        const minTop = ycCanvas.offsetTop + 2;
-        let top = py - th - gap;
-        if (top < minTop) top = py + gap;
-        const left = Math.max(6, Math.min(px - tw / 2, card.width - tw - 6));
-        ycTip.style.left = `${left}px`;
-        ycTip.style.top = `${top}px`;
+        // Docked in the plot's top right corner, where farms rarely fall, so it doesn't cover the other points; in the bottom
+        // right instead if the pointed-at point is under it.
+        const tw = ycTip.offsetWidth, th = ycTip.offsetHeight;
+        const x = ycCanvas.clientWidth - 18 - tw; // 18 and 46 are the plot's right and bottom margins
+        const y = h.cx > x - 8 && h.cy < 10 + th + 8 ? ycCanvas.clientHeight - 46 - th - 4 : 10;
+        ycTip.style.left = `${ycCanvas.offsetLeft + x}px`;
+        ycTip.style.top = `${ycCanvas.offsetTop + y}px`;
     } else {
         ycTip.hidden = true;
     }
@@ -5595,14 +5611,31 @@ window.addEventListener('resize', () => { if (!ycDialog.hidden) drawYieldChart()
     handle.addEventListener('pointercancel', end);
 }
 
-// Hovering a farm boundary on the map highlights its point in the chart (when it is open).
+// Hovering a farm boundary on the map highlights where it sits in the chart (when it is open): its point on the yield tab,
+// its grid cell's point on the production tab, and its cell's vegetation cover on the optimum curve.
+function ycHoverFarm(feature) {
+    const changed = feature !== ycState.mapFarm;
+    ycState.mapFarm = feature;
+    if (ycState.mode === 'optimum') { if (changed && !ycAnim) drawYieldChart(); return; }
+    ycApplyHover(feature ? (ycState.hit || []).find((h) => h.p.features.includes(feature)) || null : null, false); // highlight only, no label
+}
 map.on('pointermove', (event) => {
-    if (event.dragging || ycDialog.hidden || !ycState.hit) return;
+    if (event.dragging || ycDialog.hidden) return;
     const feature = map.forEachFeatureAtPixel(event.pixel, (f) => f, { layerFilter: (l) => l === farmLayer });
-    ycApplyHover(feature ? ycState.hit.find((h) => h.p.features.includes(feature)) || null : null, false); // highlight only, no label
+    ycHoverFarm(feature || null);
 });
-map.getViewport().addEventListener('mouseout', () => { if (!ycDialog.hidden && ycState.hover) ycApplyHover(null); });
+map.getViewport().addEventListener('mouseout', () => { if (!ycDialog.hidden && (ycState.mapFarm || ycState.hover)) ycHoverFarm(null); });
 
+// The yield proxy's value in the hover tooltip, while the farms are coloured by it.
+function yieldTipLine(feature) {
+    const v = feature.get('yieldValue');
+    if (!yieldState.on || typeof v !== 'number') return '';
+    let text;
+    if (yieldSourceMode === 'measured') text = `Measured yield: <b>${v.toFixed(2)} t/ha</b>`;
+    else if (yieldMetricKey === 'area') text = `${yieldMetricDef().label}: <b>${Math.round(v)} NDVI-days</b>`;
+    else text = `${yieldMetricDef().label}: <b>${v.toFixed(3)}</b>`;
+    return `<div class="tip-sub">${text}</div>`;
+}
 // Small summary tooltip when hovering a farm boundary on the map.
 const farmTip = document.getElementById('farm-hover-tip');
 map.on('pointermove', (event) => {
@@ -5613,6 +5646,7 @@ map.on('pointermove', (event) => {
     const crop = feature.get('CROP');
     farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(feature.get('FARM_NAME') || 'Farm'))}</div>`
         + (crop ? `<div class="tip-sub">${escapeHtml(String(crop))}</div>` : '')
+        + yieldTipLine(feature)
         + '<div class="hint">Click to open</div>';
     farmTip.style.left = `${event.originalEvent.clientX + 14}px`;
     farmTip.style.top = `${event.originalEvent.clientY + 14}px`;

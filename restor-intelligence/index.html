@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <title>Restor Intelligence Mockup</title>
+  <title>Restor Intelligence Demo</title>
   <style>
     html,
     body {
@@ -162,20 +162,19 @@
     #yield-chart-note:empty { background: none; } /* keeps its height when empty so the box never changes size between tabs */
     #yield-chart-note { padding-top: 8px; border-top: 1px solid #e8e8e8; font-size: 10.5px; line-height: 1.35; color: #666; }
     #yield-chart-note { margin: 0; box-sizing: border-box; height: 21px; padding: 3px 8px; border: none; border-radius: 5px; background: #fff3cd; color: #7a5800; font-size: 10.5px; line-height: 1.3; font-weight: 500; }
-    #farm-hover-tip, #yield-chart-tip, #ndvi-point-tip {
+    #farm-hover-tip, #yield-chart-tip {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: white; color: #333; border-radius: 8px; pointer-events: none;
       box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 4px 14px rgba(0,0,0,.15);
     }
     #farm-hover-tip { position: fixed; z-index: 1000; padding: 7px 11px; font-size: 12px; line-height: 1.45; max-width: 260px; }
     #farm-hover-tip[hidden] { display: none; }
+    #yc-pulse { position: absolute; box-sizing: border-box; width: 10.5px; height: 10.5px; margin: -5.25px 0 0 -5.25px; border: 1.5px solid white; border-radius: 50%; background: #f59e2b; pointer-events: none; z-index: 2; }
+    #yc-pulse[hidden] { display: none; }
     #farm-hover-tip .tip-name { font-size: 13px; font-weight: 600; color: #2c4a6e; }
     #farm-hover-tip .tip-sub { color: #555; }
     #farm-hover-tip .hint { margin-top: 3px; color: #999; font-size: 11px; }
-    #ndvi-point-tip { position: fixed; z-index: 1000; padding: 3px 7px; font-size: 10px; line-height: 1.3; white-space: nowrap; transform: translate(-50%, -125%); }
-    #ndvi-point-tip[hidden] { display: none; }
-    #ndvi-point-tip b { display: block; font-size: 11px; color: #2c4a6e; }
-    #yield-chart-tip { position: absolute; z-index: 2; padding: 8px 12px; font-size: 12px; line-height: 1.3; font-weight: 600; color: #2c4a6e; white-space: nowrap; }
+    #yield-chart-tip { position: absolute; z-index: 2; padding: 6px 10px; font-size: 12px; line-height: 1.3; font-weight: 600; color: #2c4a6e; white-space: nowrap; }
     #yield-chart-tip[hidden] { display: none; }
     #yield-chart-close { position: absolute; top: 5px; right: 11px; border: none; background: none; font-size: 24px; line-height: 1; color: rgba(255,255,255,.8); cursor: pointer; }
     #yield-chart-close:hover { color: white; }
@@ -1052,7 +1051,7 @@
     }
 
   </style>
-  <script type="module" crossorigin src="/web_apps/restor-intelligence/assets/index-BwshW0ws.js"></script>
+  <script type="module" crossorigin src="/web_apps/restor-intelligence/assets/index-D13sERt8.js"></script>
   <link rel="stylesheet" crossorigin href="/web_apps/restor-intelligence/assets/index-CmhLOP92.css">
 </head>
 
