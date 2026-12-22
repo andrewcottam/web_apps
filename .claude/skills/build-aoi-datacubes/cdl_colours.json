@@ -1,0 +1,178 @@
+{
+"#FFD400": [
+1,
+"Corn"
+],
+"#FF9E0F": [
+4,
+"Sorghum"
+],
+"#267300": [
+5,
+"Soybeans"
+],
+"#FFFF00": [
+6,
+"Sunflowers"
+],
+"#E0A60F": [
+12,
+"Sweet Corn"
+],
+"#80D4FF": [
+14,
+"Mint"
+],
+"#E2007F": [
+21,
+"Barley"
+],
+"#8A6453": [
+22,
+"Durum Wheat"
+],
+"#D9B56C": [
+23,
+"Spring Wheat"
+],
+"#A87000": [
+24,
+"Winter Wheat"
+],
+"#737300": [
+26,
+"Dbl Crop WinWht/Soybeans"
+],
+"#AE017E": [
+27,
+"Rye"
+],
+"#A15889": [
+28,
+"Oats"
+],
+"#73004C": [
+29,
+"Millet"
+],
+"#D1FF00": [
+31,
+"Canola"
+],
+"#FFA8E3": [
+36,
+"Alfalfa"
+],
+"#A5F58D": [
+37,
+"Other Hay/Non Alfalfa"
+],
+"#A900E5": [
+41,
+"Sugarbeets"
+],
+"#A80000": [
+42,
+"Dry Beans"
+],
+"#732600": [
+43,
+"Potatoes"
+],
+"#FFCC66": [
+49,
+"Onions"
+],
+"#FF6666": [
+50,
+"Cucumbers"
+],
+"#55FF00": [
+53,
+"Peas"
+],
+"#F5A27A": [
+54,
+"Tomatoes"
+],
+"#E8BEFF": [
+58,
+"Clover/Wildflowers"
+],
+"#B2FFDE": [
+59,
+"Sod/Grass Seed"
+],
+"#00AF4D": [
+60,
+"Switchgrass"
+],
+"#BFBF7A": [
+61,
+"Fallow/Idle Cropland"
+],
+"#FF00FF": [
+66,
+"Cherries"
+],
+"#FF91AB": [
+67,
+"Peaches"
+],
+"#B90050": [
+68,
+"Apples"
+],
+"#007878": [
+70,
+"Christmas Trees"
+],
+"#B39C70": [
+71,
+"Other Tree Crops"
+],
+"#EBD6B0": [
+76,
+"Walnuts"
+],
+"#4D70A3": [
+111,
+"Open Water"
+],
+"#9C9C9C": [
+122,
+"Developed"
+],
+"#CCBFA3": [
+131,
+"Barren"
+],
+"#95CE93": [
+141,
+"Forest"
+],
+"#C7D79E": [
+152,
+"Shrubland"
+],
+"#E9FFBE": [
+176,
+"Grass/Pasture"
+],
+"#80B3B3": [
+190,
+"Woody Wetlands"
+],
+"#D69DBC": [
+205,
+"Triticale"
+],
+"#FFD200": [
+228,
+"Dbl Crop Triticale/Corn"
+],
+"#000099": [
+242,
+"Blueberries"
+]
+}

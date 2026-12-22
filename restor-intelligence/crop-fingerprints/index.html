@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crop Fingerprints</title>
+  <style>
+    html, body { margin: 0; height: 100%; font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #222; }
+    body { display: flex; }
+    #map-wrap { position: relative; flex: 1; min-width: 0; background: #eef0f2; }
+    #map { position: absolute; inset: 0; }
+    .box { position: absolute; background: #fff; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); padding: 10px 12px; z-index: 5; }
+    #controls { top: 10px; left: 48px; width: 250px; }
+    #controls h1 { font-size: 15px; margin: 0 0 8px; }
+    .seg { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
+    .seg button { flex: 1; border: 0; background: #fff; padding: 5px; cursor: pointer; font: inherit; }
+    .seg button.on { background: #222; color: #fff; }
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    .row input[type=range] { flex: 1; min-width: 0; }
+    #layer-label { font-size: 16px; font-weight: 600; margin-top: 8px; min-height: 20px; }
+    #legend { bottom: 24px; left: 10px; max-height: 40%; overflow: auto; }
+    #legend div, .crop { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .sw { width: 11px; height: 11px; border-radius: 2px; flex: none; border: 1px solid rgba(0, 0, 0, .2); box-sizing: border-box; }
+    #loading { bottom: 24px; right: 10px; min-width: 220px; }
+    #panel { width: 760px; max-width: 55%; overflow: auto; border-left: 1px solid #ddd; padding: 12px 14px; box-sizing: border-box; }
+    #panel h2 { font-size: 14px; margin: 0 0 6px; }
+    .hint { color: #777; }
+    .toolbar { display: flex; gap: 14px; align-items: center; margin: 6px 0; }
+    .toolbar .seg { width: 180px; }
+    #chart { width: 100%; height: auto; display: block; user-select: none; }
+    #chart text { font-size: 10px; fill: #666; }
+    #chart .grid { stroke: #e6e6e6; }
+    #chart circle.pt { cursor: pointer; }
+    #chart .dim { opacity: .15; }
+    #chart .hot polyline { stroke-width: 2.6; }
+    .rotation { display: flex; gap: 2px; margin: 10px 0; }
+    .rotation button { flex: 1; min-width: 0; border: 2px solid transparent; border-radius: 4px; padding: 4px 0; cursor: pointer; font: inherit; font-size: 10px; }
+    .rotation button span { display: block; font-weight: 600; overflow: hidden; white-space: nowrap; }
+    .rotation button.on { border-color: #222; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eee; }
+    tbody tr { cursor: pointer; }
+    tbody tr.on { background: #f1f3f5; }
+    td input { margin: 0 4px 0 0; }
+    .key { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; }
+    @media (max-width: 900px) {
+      body { flex-direction: column; }
+      #panel { width: 100%; max-width: none; height: 50%; border-left: 0; border-top: 1px solid #ddd; }
+      #legend { display: none; }
+    }
+  </style>
+  <script type="module" crossorigin src="/web_apps/restor-intelligence/crop-fingerprints/assets/index-ChUDhH0q.js"></script>
+  <link rel="stylesheet" crossorigin href="/web_apps/restor-intelligence/crop-fingerprints/assets/index-CmhLOP92.css">
+</head>
+
+<body>
+  <div id="map-wrap">
+    <div id="map"></div>
+    <div id="controls" class="box">
+      <h1>Crop Fingerprints</h1>
+      <div class="seg" id="layer-seg">
+        <button data-layer="ndvi">NDVI</button><button data-layer="crop" class="on">Crop type</button><button data-layer="none">None</button>
+      </div>
+      <div id="layer-label"></div>
+      <div class="row"><input type="range" id="step" min="0" max="0" value="0" aria-label="Date or year"></div>
+      <div class="hint">← → step through dates or years</div>
+      <div class="row">Opacity <input type="range" id="opacity" min="0" max="100" value="80"></div>
+      <div class="row" title="Scenes cloudier than this are left out">Max cloud <input type="range" id="cloud" min="0" max="100" value="12"> <span id="cloud-value">12%</span></div>
+    </div>
+    <div id="legend" class="box" hidden></div>
+    <div id="loading" class="box">
+      <div id="load-crop">Crop types: loading…</div>
+      <div id="load-ndvi">NDVI cube: loading…</div>
+    </div>
+  </div>
+  <div id="panel">
+    <h2 id="panel-title">Pixel time series</h2>
+    <div id="panel-body" class="hint">Click a pixel inside the white outline to see its NDVI time series and crop history.</div>
+  </div>
+</body>
+
+</html>
