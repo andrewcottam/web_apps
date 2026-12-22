@@ -2533,9 +2533,10 @@ let visibleMonths = new Set();
 // Fixed chart geometry — module-level (not local to renderNdviChart) so
 // buildSeriesMarkup can recompute line/marker positions identically when a month
 // toggle needs to regenerate just the series without a full chart re-render.
-const CHART_WIDTH = 462, CHART_HEIGHT = 275; // 10% larger than the original 420x250
+const CHART_HEIGHT = 275; // 10% larger than the original 420x250
+let CHART_WIDTH = 462; // in chart units; grows when the panel is dragged wider (see np-resize)
 const CHART_MARGIN = { top: 14, right: 12, bottom: 34, left: 34 };
-const CHART_PLOT_WIDTH = CHART_WIDTH - CHART_MARGIN.left - CHART_MARGIN.right;
+let CHART_PLOT_WIDTH = CHART_WIDTH - CHART_MARGIN.left - CHART_MARGIN.right;
 const CHART_PLOT_HEIGHT = CHART_HEIGHT - CHART_MARGIN.top - CHART_MARGIN.bottom;
 const CHART_MARKER_R = 2.4;
 
@@ -2986,11 +2987,11 @@ function buildTimelineSeriesMarkup(observations, years, yMin, yMax) {
         const { x, y } = pxPoints[k];
         const posAttrs = `data-cx="${x.toFixed(1)}" data-cy="${y.toFixed(1)}" data-month="${d.date.getUTCMonth()}" data-year="${d.date.getUTCFullYear()}"`;
         const color = colorFor(d);
-        series += `<circle class="ndvi-marker-hit" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="transparent"/>`;
+        series += `<circle class="ndvi-marker-hit" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="transparent"/>`;
         const markerAttrs = isInterpolated
             ? `fill="white" stroke="${color}" stroke-width="1"`
             : `fill="${color}" stroke="white" stroke-width="0.5"`;
-        series += `<circle class="ndvi-marker${isInterpolated ? ' ndvi-marker-interpolated' : ''}" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.7" ${markerAttrs}/>`;
+        series += `<circle class="ndvi-marker${isInterpolated ? ' ndvi-marker-interpolated' : ''}" data-index="${i}" ${posAttrs} cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" ${markerAttrs}/>`;
     });
     return series;
 }
@@ -3099,7 +3100,7 @@ function drawChart() {
             <line class="ndvi-axis" x1="${margin.left}" x2="${margin.left}" y1="${margin.top}" y2="${height - margin.bottom}"/>
             <g id="ndvi-series-group">${buildSeriesMarkup(observations, years)}</g>
             ${timeline ? '' : monthLabels}
-            <circle id="ndvi-selection-ring" r="${timeline ? 3.6 : 4.6}" fill="none" stroke="#222" stroke-width="2" style="display:none"/>
+            <circle id="ndvi-selection-ring" r="${timeline ? 5 : 4.6}" fill="none" stroke="#222" stroke-width="2" style="display:none"/>
         </svg>
     `;
 
@@ -3137,6 +3138,12 @@ function drawChart() {
             ${legend}
         </div>
     `;
+    // A redraw (view switch, wider panel) keeps the years and months that were switched off.
+    document.querySelectorAll('.ndvi-year-checkbox').forEach((cb) => { cb.checked = visibleYears.has(Number(cb.dataset.year)); });
+    const nOn = years.filter((y) => visibleYears.has(y)).length, allBox = document.getElementById('ndvi-year-toggle-all-checkbox');
+    allBox.checked = nOn === years.length;
+    allBox.indeterminate = nOn > 0 && nOn < years.length;
+    document.querySelectorAll('.ndvi-month-label').forEach((el) => el.classList.toggle('month-off', !visibleMonths.has(Number(el.dataset.month))));
     // Right-align the date with the right edge of the plot's gridlines.
     { const sv = document.getElementById('ndvi-chart'); const h = document.querySelector('#ndvi-panel-body .ndvi-chart-hint');
       if (sv && h) { h.style.paddingRight = '0px'; const r = sv.getBoundingClientRect();
@@ -5678,16 +5685,39 @@ window.addEventListener('resize', () => { if (!ycDialog.hidden) drawYieldChart()
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
 }
-// The satellite yield assessment and spatial design panel (anchored top left) grows right by dragging its bottom-right corner;
-// the chart and the design content scale with its width.
+// The satellite yield assessment and spatial design panel (anchored top left) has two ways to resize:
+// its bottom-right corner makes it bigger, the chart and the design content scaling with its width;
+// its right edge makes only the farm's NDVI chart wider (same height and text size, more room for the time series).
 {
-    const handle = document.getElementById('np-resize'), panel = document.getElementById('ndvi-panel');
-    let drag = null;
-    handle.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, w: panel.offsetWidth }; handle.setPointerCapture(e.pointerId); e.preventDefault(); });
-    handle.addEventListener('pointermove', (e) => { if (drag) panel.style.width = Math.max(380, Math.min(window.innerWidth - 40, drag.w + (e.clientX - drag.x))) + 'px'; });
-    const end = () => { drag = null; };
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    const panel = document.getElementById('ndvi-panel');
+    const dragToResize = (handle, widenChartOnly) => {
+        let drag = null, raf = 0;
+        handle.addEventListener('pointerdown', (e) => {
+            const svg = widenChartOnly && document.getElementById('ndvi-chart');
+            // screen pixels per chart unit, which stays the same while the chart widens
+            drag = { x: e.clientX, w: panel.offsetWidth, scale: svg ? svg.getBoundingClientRect().width / CHART_WIDTH : 0 };
+            handle.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+        handle.addEventListener('pointermove', (e) => {
+            if (!drag) return;
+            panel.style.width = Math.max(380, Math.min(window.innerWidth - 40, drag.w + (e.clientX - drag.x))) + 'px';
+            if (!drag.scale || raf) return;
+            raf = requestAnimationFrame(() => {
+                raf = 0;
+                const wrap = document.querySelector('#ndvi-panel-body .ndvi-chart-svg-wrap');
+                if (!wrap || !drag?.scale) return;
+                CHART_WIDTH = wrap.getBoundingClientRect().width / drag.scale;
+                CHART_PLOT_WIDTH = CHART_WIDTH - CHART_MARGIN.left - CHART_MARGIN.right;
+                applyViewMode();
+            });
+        });
+        const end = () => { drag = null; };
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+    };
+    dragToResize(document.getElementById('np-resize'), false);
+    dragToResize(document.getElementById('np-resize-x'), true);
 }
 
 // Hovering a farm boundary on the map highlights where it sits in the chart (when it is open): its point on the yield tab,

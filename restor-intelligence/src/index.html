@@ -133,6 +133,7 @@
     .tool-resize { position: absolute; bottom: 0; width: 18px; height: 18px; z-index: 5; touch-action: none; }
     #yc-resize { left: 0; cursor: nesw-resize; border-bottom-left-radius: 12px; }
     #np-resize { right: 0; cursor: nwse-resize; border-bottom-right-radius: 10px; }
+    #np-resize-x { position: absolute; top: 40px; bottom: 18px; right: 0; width: 8px; z-index: 5; cursor: ew-resize; touch-action: none; }
     #yield-chart-dialog .info-card { position: relative; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.28); width: 340px; box-sizing: border-box; padding: 0; color: #333; font-size: 13px; }
     #yield-chart-header { background: #2e6b4f; color: white; border-radius: 12px 12px 0 0; padding: 10px 40px 10px 16px; display: flex; align-items: center; height: 36.5px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
     #yield-chart-dialog.agent-tool #yield-chart-header { padding-right: 16px; }
@@ -1288,6 +1289,7 @@
 
   <div id="ndvi-panel">
     <div id="np-resize" class="tool-resize"></div>
+    <div id="np-resize-x"></div>
     <div class="tool-band" id="tool-band"></div>
     <div id="ndvi-panel-header">
       <span id="ndvi-panel-title">NDVI timeseries</span>
