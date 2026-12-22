@@ -2,7 +2,7 @@
 
 A debugging tool for working out how to classify crops from NDVI time series. Click a pixel to compare its Sentinel-2 NDVI curve with the crop the USDA recorded there in each year.
 
-Live (once pushed): https://andrewcottam.github.io/web_apps/restor-intelligence/crop-fingerprints/
+Live: https://andrewcottam.github.io/web_apps/restor-intelligence/crop-fingerprints/
 
 ## 📑 Table of Contents
 
