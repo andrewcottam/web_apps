@@ -14,10 +14,13 @@ function getCommitSha() {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  base: "/web_apps/openlayers/star_of_the_west/dist/",
+  base: "/web_apps/restor-intelligence/",
   server: {
+    port: 5173, // the data services only accept this local port
     open: true,
   },
+  // The built app goes one level up, so it is served at .../restor-intelligence/. The build script clears the old assets.
+  build: { outDir: "..", emptyOutDir: false },
   define: {
     __COMMIT_SHA__: JSON.stringify(getCommitSha()),
   },

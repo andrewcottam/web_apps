@@ -77,7 +77,7 @@ const BUCKET_URL = 'https://storage.googleapis.com/restor-datacube';
 // sentinel2_ndvi/ and sentinel2_rgb/. `extent` is [minLon, minLat, maxLon, maxLat].
 const SITES = {
     'star-of-the-west': {
-        label: 'Star of the West',
+        label: 'Prairie Gold',
         slug: 'star-of-the-west',
         extent: [-83.72781279677886, 43.29762812849104, -83.56556464151794, 43.37688517880135],
     },
@@ -457,7 +457,7 @@ document.getElementById('grid-opacity').addEventListener('input', (event) => {
 
 
 // ---- Farm boundaries (FlatGeobuf, behind login) ------------------------------
-// gs://restor-flatgeobuf/Star of the West/fields.fgb is a private bucket, so it is
+// The farm boundaries file is in a private bucket, so it is
 // read through the fgb_proxy cloud function (Firebase ID token + HTTP range
 // requests), same as openlayers/vector_tiles. Only the features in the current
 // map extent are fetched (FlatGeobuf's spatial index).
@@ -473,6 +473,27 @@ function farmKey(feature) {
     if (id !== undefined && id !== null && id !== '') return `id:${id}`;
     const g = feature.getGeometry();
     return `xy:${g.getExtent().join(',')}`;
+}
+// Real farm names, IDs and contact details are never shown: they are replaced or dropped here, as each farm is read and before
+// anything else can see it. The invented name and ID are the same every time for a given farm.
+const FARM_WORD_A = ['Maple', 'Cedar', 'Willow', 'Birch', 'Aspen', 'Clover', 'Prairie', 'Meadow', 'Harvest', 'Sunrise', 'Hawthorn', 'Juniper', 'Linden', 'Oakmont', 'Redwing', 'Stonebrook'];
+const FARM_WORD_B = ['Ridge', 'Hollow', 'Creek', 'Field', 'Crossing', 'Hill', 'Bend', 'Acres', 'Vale', 'Grove', 'Run', 'Point', 'Terrace', 'Fork', 'Green', 'Lane'];
+const PRIVATE_COLUMNS = /name|email|phone|owner|farmer|grower|operator|producer|client|contact|address|note|comment|^src_/i;
+function anonymiseFarm(feature, key) {
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    h >>>= 0;
+    for (const k of feature.getKeys()) if (k !== feature.getGeometryName() && PRIVATE_COLUMNS.test(k)) feature.unset(k, true);
+    feature.set('FARM_NAME', `${FARM_WORD_A[h % 16]} ${FARM_WORD_B[(h >>> 4) % 16]} Farms`, true);
+    feature.set('FIELD_ID', `PG-${100000 + (h % 900000)}`, true);
+    return feature;
+}
+// Adds a farm to `out` unless it has been read before (judged on its real ID, which is then replaced).
+function keepFarm(feature, out) {
+    const key = farmKey(feature);
+    if (farmKeys.has(key)) return;
+    farmKeys.add(key);
+    out.push(anonymiseFarm(feature, key.replace(/^id:/, ''))); // the name and ID are derived from the real ID alone
 }
 let allFarmsPromise = null;
 // Reads every field inside the NDVI data cube's footprint, so the yield chart covers all
@@ -523,7 +544,7 @@ function loadAllFarms() {
             const features = [];
             for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX, minY, maxX, maxY }, (h) => { if (h && h.featuresCount) totalFarmsInFile = h.featuresCount; }, false, headers)) {
                 const feature = farmGeoJson.readFeature(f, { featureProjection: 'EPSG:4326', dataProjection: 'EPSG:4326' });
-                if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
+                keepFarm(feature, features);
             }
             farmSource.addFeatures(features);
         })().catch((e) => { allFarmsPromise = null; throw e; });
@@ -541,7 +562,7 @@ function loadEveryFarm() {
             const features = [];
             for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX: -180, minY: -90, maxX: 180, maxY: 90 }, (h) => { if (h && h.featuresCount) totalFarmsInFile = h.featuresCount; }, false, headers)) {
                 const feature = farmGeoJson.readFeature(f, { featureProjection: 'EPSG:4326', dataProjection: 'EPSG:4326' });
-                if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
+                keepFarm(feature, features);
             }
             farmSource.addFeatures(features);
         })().catch((e) => { everyFarmPromise = null; throw e; });
@@ -596,7 +617,7 @@ farmSource.setLoader(async function (extent, _resolution, projection, success, f
         const features = [];
         for await (const f of fgbDeserialize(`${FGB_PROXY_URL}?source=${FARMS_FGB_SOURCE}`, { minX, minY, maxX, maxY }, undefined, false, headers)) {
             const feature = farmGeoJson.readFeature(f, { featureProjection: projection, dataProjection: 'EPSG:4326' });
-            if (!farmKeys.has(farmKey(feature))) { farmKeys.add(farmKey(feature)); features.push(feature); }
+            keepFarm(feature, features);
         }
         farmSource.addFeatures(features);
         success?.(features);
@@ -625,19 +646,19 @@ map.addLayer(farmLayer);
 const YIELD_METRIC_DEFS = [
     { key: 'peak', label: 'Peak NDVI', chip: 'peak NDVI', how: 'the peak NDVI of each farm, the highest value across its cloud-free satellite scenes', tip: 'The highest NDVI on the chart across all years, and the year it occurs' },
     { key: 'avgpeak', label: 'Avg annual peak', chip: 'average annual peak', how: 'the average annual peak NDVI of each farm, the highest value in each year\u2019s cloud-free scenes, averaged over the years', tip: 'Each year’s highest NDVI, averaged over the years' },
-    { key: 'area', label: 'Avg annual area', chip: 'average annual area', how: 'the average annual area under the NDVI curve of each farm: for each year, the area between the curve and straight lines joining the year\u2019s seasonal minima, averaged over the years', tip: 'For each year, the area between the NDVI curve and straight lines joining the year’s seasonal minima (in NDVI-days), averaged over the years' },
+    { key: 'area', label: 'Avg annual area', chip: 'average annual area', how: 'the average annual area under the NDVI curve of each farm: the area between the curve and straight lines joining the seasonal minima, each season counted in its harvest year, averaged over the years', tip: 'The area under each growing season, counted in its harvest year (even if it began the year before), averaged over the years' },
 ];
-let yieldMetricKey = new URLSearchParams(window.location.search).get('demo') === '1' ? 'area' : 'peak'; // the demo starts on the average annual area
+let yieldMetricKey = 'area'; // average annual area
 const yieldMetricDef = () => YIELD_METRIC_DEFS.find((m) => m.key === yieldMetricKey) || YIELD_METRIC_DEFS[0];
 const DAY_MS = 86400000;
-// Area under one year's NDVI curve, above the straight line through the season's two minima (the lowest point before the
-// peak and the lowest after it), in NDVI-days. pts = [[days, ndvi], ...] in time order. A year with too few scenes, or whose
-// peak is its first or last scene, gives no area.
+// Area under the NDVI curve, above straight lines joining the seasonal minima, in NDVI-days. It is measured on the whole
+// series at once, not year by year, so a season that starts in one year and ends in the next (winter wheat) stays whole.
+// pts = [[days, ndvi], ...] in time order.
 function seasonGeom(pts) {
     const n = pts.length;
     if (n < 3) return null;
-    // The seasonal minima: local minima of the year (the first and last points count if lower than their one neighbour) that
-    // stand out, i.e. the curve climbs at least 15% of the year's range on each side (so wobbles near the peak don't count).
+    // The seasonal minima: local minima of the series (the first and last points count if lower than their one neighbour) that
+    // stand out, i.e. the curve climbs at least 15% of the series' range on each side (so wobbles near the peak don't count).
     let lo = Infinity, hi = -Infinity;
     for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
     const need = 0.15 * (hi - lo);
@@ -680,12 +701,37 @@ function seasonGeom(pts) {
             const h0 = Math.max(0, pts[i - 1][1] - base(pts[i - 1][0])), h1 = Math.max(0, pts[i][1] - base(pts[i][0]));
             a2 += ((h0 + h1) / 2) * (pts[i][0] - pts[i - 1][0]);
         }
-        segs.push({ ia, ib, hull, area: a2 });
+        segs.push({ ia, ib, hull, area: a2, base: pts.slice(ia, ib + 1).map((p) => base(p[0])) });
         area += a2;
     }
     return { area, mins, segs };
 }
-function seasonArea(pts) { const g = seasonGeom(pts); return g ? g.area : null; }
+// The harvest year of a date: its calendar year, except that October to December belong to the next year's harvest (an
+// autumn-sown crop greening up).
+function harvestYear(days) { const d = new Date(days * DAY_MS); return d.getUTCFullYear() + (d.getUTCMonth() >= 9 ? 1 : 0); }
+// Each season (one minimum to the next) counts, whole, towards the harvest year of the date it stands highest above its
+// baseline. A harvest year beyond the last year of the record is left out. Returns Map(year -> { area, segs }) or null.
+function harvestSeasons(pts) {
+    const g = seasonGeom(pts);
+    if (!g) return null;
+    const lastYear = new Date(pts[pts.length - 1][0] * DAY_MS).getUTCFullYear();
+    const years = new globalThis.Map();
+    for (const sg of g.segs) {
+        let peak = sg.ia;
+        for (let i = sg.ia; i <= sg.ib; i++) if (pts[i][1] - sg.base[i - sg.ia] > pts[peak][1] - sg.base[peak - sg.ia]) peak = i;
+        const y = harvestYear(pts[peak][0]);
+        if (y > lastYear) continue;
+        const e = years.get(y) || { area: 0, segs: [] };
+        e.area += sg.area; e.segs.push(sg);
+        years.set(y, e);
+    }
+    return years.size ? years : null;
+}
+// The average annual area: the mean of the harvest years.
+function seasonArea(pts) {
+    const years = harvestSeasons(pts);
+    return years ? [...years.values()].reduce((a, e) => a + e.area, 0) / years.size : null;
+}
 // All three metrics for one NDVI series: obs = [{ t: ms, v }] in time order.
 function yieldStats(obs) {
     const byYear = {};
@@ -694,18 +740,18 @@ function yieldStats(obs) {
         const y = new Date(o.t).getUTCFullYear();
         (byYear[y] ||= []).push([o.t / DAY_MS, o.v]);
     }
-    let peak = null, peakYear = null, sumPeak = 0, nPeak = 0, sumArea = 0, nArea = 0;
+    let peak = null, peakYear = null, sumPeak = 0, nPeak = 0;
     for (const [ys, pts] of Object.entries(byYear)) {
         const y = Number(ys);
         let p = -Infinity;
         for (const q of pts) if (q[1] > p) p = q[1];
         if (peak === null || p > peak) { peak = p; peakYear = y; }
         sumPeak += p; nPeak++;
-        const a = seasonArea(pts);
-        if (a !== null) { sumArea += a; nArea++; }
     }
     if (peak === null) return null;
-    return { peak, peakYear, avgPeak: sumPeak / nPeak, nYears: nPeak, area: nArea ? sumArea / nArea : null, nAreaYears: nArea };
+    const all = obs.filter((o) => Number.isFinite(o.v)).map((o) => [o.t / DAY_MS, o.v]);
+    const seasons = harvestSeasons(all);
+    return { peak, peakYear, avgPeak: sumPeak / nPeak, nYears: nPeak, area: seasonArea(all), nAreaYears: seasons ? seasons.size : 0 };
 }
 // Puts the chosen metric's value on a field (yieldValue, with a short note beside it: the year, the number of years or the unit).
 function applyYieldMetric(f) {
@@ -831,16 +877,9 @@ const farmBaseStyle = new Style({
     stroke: new Stroke({ color: '#ff9800', width: 2 }),
     fill: new Fill({ color: 'rgba(255, 152, 0, 0.08)' }),
 });
-// Demo mode (?demo=1): the page opens on a Restor-site-style landing screen where the farm outlines are drawn in the Restor site boundary yellow.
-const DEMO = new URLSearchParams(window.location.search).get('demo') === '1';
+// The page opens on a Restor-site-style landing screen where the farm outlines are drawn in the Restor site boundary yellow.
 const demoState = { landing: false };
-// Demo mode shows invented farm names and IDs (the same ones every time for a given farm); the real FARM_NAME / FIELD_ID stay untouched underneath.
-const DEMO_FARM_A = ['Maple', 'Cedar', 'Willow', 'Birch', 'Aspen', 'Clover', 'Prairie', 'Meadow', 'Harvest', 'Sunrise', 'Hawthorn', 'Juniper', 'Linden', 'Oakmont', 'Redwing', 'Stonebrook'];
-const DEMO_FARM_B = ['Ridge', 'Hollow', 'Creek', 'Field', 'Crossing', 'Hill', 'Bend', 'Acres', 'Vale', 'Grove', 'Run', 'Point', 'Terrace', 'Fork', 'Green', 'Lane'];
-function demoFarmHash(f) { const t = String(f.get('FIELD_ID') ?? f.getGeometry().getExtent().join(',')); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return h >>> 0; }
-function farmName(f) { return DEMO ? `${DEMO_FARM_A[demoFarmHash(f) % 16]} ${DEMO_FARM_B[(demoFarmHash(f) >>> 4) % 16]} Farms` : f.get('FARM_NAME'); }
-function farmId(f) { return DEMO ? `PG-${String(100000 + demoFarmHash(f) % 900000)}` : f.get('FIELD_ID'); }
-const MILL_NAME = DEMO ? 'Prairie Gold' : 'Star of the West'; // what the agent calls the mill; the demo uses an invented one so the real name never shows
+const MILL_NAME = 'Prairie Gold'; // an invented mill name
 const farmLandingStyle = new Style({
     stroke: new Stroke({ color: '#fade7a', width: 2 }), // the pale yellow of site boundaries on restor.eco
     fill: new Fill({ color: 'rgba(250, 222, 122, 0.12)' }),
@@ -921,8 +960,8 @@ function updateYieldReadout(feature) {
     // A grid cell owns the header while it is open: clearing a farm selection must not wipe the cell statistics.
     if (!feature && document.getElementById('ndvi-panel').classList.contains('cell-mode')) return;
     if (!feature) { titleEl.textContent = 'NDVI timeseries'; infoEl.innerHTML = ''; return; }
-    const fieldId = farmId(feature);
-    titleEl.innerHTML = escapeHtml(String(farmName(feature) || feature.get('FIELD_NAME') || 'Field'))
+    const fieldId = feature.get('FIELD_ID');
+    titleEl.innerHTML = escapeHtml(String(feature.get('FARM_NAME') || 'Field'))
         + (fieldId ? `<span class="panel-title-id" title="Farm ID">${escapeHtml(String(fieldId))}</span>` : '')
         + (fieldAreaHa(feature) !== null ? `<span class="panel-title-ha" title="Site area"><b>${fmtHa(fieldAreaHa(feature))}</b> ha</span>` : '');
     const items = [];
@@ -1656,7 +1695,6 @@ function scheduleUrlSync() {
         const view = map.getView();
         const center = view.getCenter();
         const params = new URLSearchParams();
-        if (new URLSearchParams(window.location.search).get('demo') === '1') params.set('demo', '1'); // keep demo mode through a refresh
         params.set('lon', center[0].toFixed(6));
         params.set('lat', center[1].toFixed(6));
         params.set('zoom', view.getZoom().toFixed(2));
@@ -3151,52 +3189,70 @@ function setYearHovered(year) {
     drawSeasonOverlay(year);
 }
 
-// For the average-annual-area yield proxy: while one year is highlighted, draw the straight line joining that year's two
-// seasonal minima, shade the area between it and the NDVI curve, and label the area (NDVI-days) in the middle.
+// For the average-annual-area yield proxy: while one year is highlighted, shade the season(s) harvested that year between the
+// NDVI curve and the line joining the seasonal minima, and label the total (NDVI-days). Only the highlighted year's
+// curve is shaded, though a season that began the previous calendar year counts that autumn in its total. The rest of the highlighted year's curve, which belongs to the season before
+// or after, is shaded in amber, so no part of the year is left blank.
 function drawSeasonOverlay(year) {
     document.getElementById('ndvi-season-overlay')?.remove();
     const svg = document.getElementById('ndvi-chart');
     if (!svg || yieldMetricKey !== 'area' || !currentAnalysis || chartConfig.valueMode !== 'absolute') return;
-    const all = currentAnalysis.observations.filter((d) => d.date.getUTCFullYear() === year && Number.isFinite(d.ndvi)).sort((x, y) => x.date - y.date);
-    const g = seasonGeom(all.map((d) => [d.date.getTime() / DAY_MS, d.ndvi]));
-    if (!g) return;
-    // The same smoothed curve the chart draws for this year, so the shading sits exactly under it.
+    const all = currentAnalysis.observations.filter((d) => Number.isFinite(d.ndvi)).sort((x, y) => x.date - y.date);
+    const pts = all.map((d) => [d.date.getTime() / DAY_MS, d.ndvi]);
+    const geom = seasonGeom(pts);
+    if (!geom) return;
+    const season = harvestSeasons(pts)?.get(year) || { area: null, segs: [] };
+    const own = new Set(season.segs.map((sg) => sg.ia));
     const { yMin, yMax } = computeYDomain(currentAnalysis.observations, currentYears());
-    const points = pointsForYear(currentAnalysis.observations, year);
-    const plotValues = plotValuesFromEffective(buildYearPlotPoints(points));
-    const pxPoints = points.map(({ d }, k) => ({ x: chartXToPx(dayOfYear(d.date)), y: chartYToPx(plotValues[k], yMin, yMax) }));
-    const curve = monotoneCubicSegments(pxPoints);
-    const idxOf = (o) => points.findIndex(({ d }) => d.date.getTime() === o.date.getTime());
+    // The same smoothed curve the chart draws for each calendar year, so the shading sits exactly under it.
+    const drawn = new globalThis.Map();
+    const yearCurve = (yy) => {
+        if (!drawn.has(yy)) {
+            const points = pointsForYear(currentAnalysis.observations, yy);
+            const plotValues = plotValuesFromEffective(buildYearPlotPoints(points));
+            const pxPoints = points.map(({ d }, k) => ({ x: chartXToPx(dayOfYear(d.date)), y: chartYToPx(plotValues[k], yMin, yMax) }));
+            drawn.set(yy, { points, pxPoints, curve: monotoneCubicSegments(pxPoints) });
+        }
+        return drawn.get(yy);
+    };
     const color = yearColor(currentYears().indexOf(year));
     const f = (v) => v.toFixed(1);
-    let shapes = '', best = null;
-    const baseline = [];
-    g.segs.forEach((sg) => {
-        const pa = idxOf(all[sg.ia]), pb = idxOf(all[sg.ib]);
-        if (pa < 0 || pb <= pa) return;
-        const hullPx = sg.hull.map((i) => idxOf(all[i])).filter((k) => k >= 0).map((k) => pxPoints[k]);
-        hullPx.forEach((p) => { if (!baseline.length || baseline[baseline.length - 1] !== p) baseline.push(p); });
-        const A = pxPoints[pa];
-        shapes += `<path d="M${f(A.x)},${f(A.y)} ${curve.slice(pa, pb).map((c) => `C${f(c.cp1x)},${f(c.cp1y)} ${f(c.cp2x)},${f(c.cp2y)} ${f(c.x2)},${f(c.y2)}`).join(' ')} ${hullPx.slice().reverse().slice(1).map((p) => `L${f(p.x)},${f(p.y)}`).join(' ')} Z" fill="${color}" fill-opacity="0.22"/>`;
-        if (!best || sg.area > best.area) best = { area: sg.area, pa, pb, hullPx };
-    });
-    // The baseline: straight lines through the seasonal minima (and the lowest points between them).
-    shapes += `<polyline points="${baseline.map((p) => `${f(p.x)},${f(p.y)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="4,3"/>`;
-    // One label with the year's total, in the middle of the largest region (above its peak if that region is too thin).
-    if (best) {
-        const A = pxPoints[best.pa], B = pxPoints[best.pb], xm = (A.x + B.x) / 2;
-        let curveY = A.y;
-        for (let k = best.pa + 1; k <= best.pb; k++) {
-            if (xm <= pxPoints[k].x) { const p = pxPoints[k - 1], q = pxPoints[k]; curveY = p.y + (q.y - p.y) * (q.x > p.x ? (xm - p.x) / (q.x - p.x) : 0); break; }
+    let shapes = '', label = null;
+    // Before the first minimum and after the last one the season is cut off by the end of the record: it is someone else's too,
+    // so it gets a flat baseline at that minimum.
+    const stretch = (ia, ib, m) => ({ ia, ib, base: pts.slice(ia, ib + 1).map((p) => Math.min(p[1], pts[m][1])) });
+    const first = geom.mins[0], last = geom.mins[geom.mins.length - 1];
+    for (const sg of [stretch(0, first, first), ...geom.segs, stretch(last, pts.length - 1, last)]) {
+        const mine = own.has(sg.ia) && geom.segs.includes(sg);
+        const fill = mine ? color : '#e8a93a';
+        // the season's observations, split by calendar year
+        const parts = new globalThis.Map();
+        for (let i = sg.ia; i <= sg.ib; i++) {
+            const yy = all[i].date.getUTCFullYear();
+            if (!parts.has(yy)) parts.set(yy, []);
+            parts.get(yy).push({ obs: all[i], base: sg.base[i - sg.ia] });
         }
-        let baseY = A.y;
-        for (let k = 1; k < best.hullPx.length; k++) {
-            const p = best.hullPx[k - 1], q = best.hullPx[k];
-            if (xm <= q.x) { baseY = p.y + (q.y - p.y) * (q.x > p.x ? (xm - p.x) / (q.x - p.x) : 0); break; }
+        for (const [yy, part] of parts) {
+            if (yy !== year) continue; // only ever shade under the highlighted year's own curve
+            const { points, pxPoints, curve } = yearCurve(yy);
+            const at = (o) => points.findIndex(({ d }) => d.date.getTime() === o.date.getTime());
+            const pa = at(part[0].obs), pb = at(part[part.length - 1].obs);
+            if (pa < 0 || pb < 0) continue;
+            const base = part.map((q) => ({ x: chartXToPx(dayOfYear(q.obs.date)), y: chartYToPx(q.base, yMin, yMax) }));
+            const A = pxPoints[pa];
+            shapes += `<path d="M${f(A.x)},${f(A.y)} ${curve.slice(pa, pb).map((c) => `C${f(c.cp1x)},${f(c.cp1y)} ${f(c.cp2x)},${f(c.cp2y)} ${f(c.x2)},${f(c.y2)}`).join(' ')} ${base.slice().reverse().map((p) => `L${f(p.x)},${f(p.y)}`).join(' ')} Z" fill="${fill}" fill-opacity="0.22"/>`;
+            shapes += `<polyline points="${base.map((p) => `${f(p.x)},${f(p.y)}`).join(' ')}" fill="none" stroke="${fill}" stroke-width="1.4" stroke-dasharray="4,3"/>`;
+            if (!mine) continue;
+            // the label goes where the curve stands highest above the baseline, preferring the highlighted year's own curve
+            for (let k = 0; k < base.length && pa + k <= pb; k++) {
+                const height = base[k].y - pxPoints[pa + k].y;
+                if (!label || height > label.height) label = { height, x: base[k].x, baseY: base[k].y, curveY: pxPoints[pa + k].y };
+            }
         }
-        let ly = (curveY + baseY) / 2 + 4;
-        if (baseY - curveY < 16) ly = Math.min(...pxPoints.slice(best.pa, best.pb + 1).map((p) => p.y)) - 6;
-        shapes += `<text x="${f(xm)}" y="${f(ly)}" text-anchor="middle" font-size="11" font-weight="600" fill="#333" stroke="#fff" stroke-width="3" paint-order="stroke">${Math.round(g.area)} NDVI-days</text>`;
+    }
+    if (label) {
+        const ly = label.height < 16 ? label.curveY - 6 : (label.curveY + label.baseY) / 2 + 4;
+        shapes += `<text x="${f(label.x)}" y="${f(ly)}" text-anchor="middle" font-size="11" font-weight="600" fill="#333" stroke="#fff" stroke-width="3" paint-order="stroke">${Math.round(season.area)} NDVI-days</text>`;
     }
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     el.id = 'ndvi-season-overlay';
@@ -3843,12 +3899,12 @@ async function computeDesignYield(d) {
         if (cache[idx] !== -2) return cache[idx];
         const pts = years.map(() => []);
         for (const t of clearT) { const v = data[t * ny * nx + idx]; if (v === v) pts[yi[t]].push([dayOf[t], v]); }
+        if (yieldMetricKey === 'area') { const area = seasonArea(pts.flat()); return (cache[idx] = area === null ? NaN : area); }
         let best = -Infinity, sum = 0, cnt = 0;
         for (const p of pts) {
             if (!p.length) continue;
-            let v;
-            if (yieldMetricKey === 'area') { v = seasonArea(p); if (v === null) continue; }
-            else { v = -Infinity; for (const q of p) if (q[1] > v) v = q[1]; }
+            let v = -Infinity;
+            for (const q of p) if (q[1] > v) v = q[1];
             if (v > best) best = v;
             sum += v; cnt++;
         }
@@ -3931,30 +3987,10 @@ async function ensureDesignYield() {
 // Hectares are shown as whole numbers everywhere. intAreas rounds the cell total, forest and plantable once and
 // derives the rest from them (unsuitable = what is left, need = target - forest), so the rows always add up.
 // ---- Shelter belts ----------------------------------------------------------------------------------
-// Prevailing wind from Open-Meteo's historical archive (daily dominant direction and maximum speed, 2019-2023,
-// speed-weighted vector mean). Belts run across the wind; the benefit fades downwind of each belt.
+// Belts run across the wind; the benefit fades downwind of each belt.
 const SHELTER = { treeH: 20, spacingH: 15, reachH: 10, benefitCut: 0.3 };
-const windCache = {};
-async function fetchPrevailingWind(lat, lon) {
-    if (DEMO) return { from: 247, steadiness: 0.6, assumed: false }; // the demo uses a fixed prevailing wind (247°, west-south-west) instead of looking it up
-    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
-    if (windCache[key]) return windCache[key];
-    const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=2019-01-01&end_date=2023-12-31&daily=winddirection_10m_dominant,windspeed_10m_max&windspeed_unit=ms&timezone=UTC`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`wind service returned ${res.status}`);
-    const j = await res.json();
-    const dirs = j.daily && j.daily.winddirection_10m_dominant, spd = j.daily && j.daily.windspeed_10m_max;
-    if (!dirs || !spd) throw new Error('no wind data returned');
-    let sx = 0, sy = 0, w = 0;
-    for (let i = 0; i < dirs.length; i++) {
-        if (!Number.isFinite(dirs[i]) || !Number.isFinite(spd[i])) continue;
-        const r = (dirs[i] * Math.PI) / 180;
-        sx += spd[i] * Math.sin(r); sy += spd[i] * Math.cos(r); w += spd[i];
-    }
-    if (!w) throw new Error('no usable wind records');
-    const from = ((Math.atan2(sx, sy) * 180) / Math.PI + 360) % 360;
-    return (windCache[key] = { from, steadiness: Math.hypot(sx, sy) / w, assumed: false });
-}
+// A fixed prevailing wind (247 degrees, west-south-west).
+async function fetchPrevailingWind() { return { from: 247, steadiness: 0.6, assumed: false }; }
 const COMPASS16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 function compassName(deg) { return COMPASS16[Math.round(deg / 22.5) % 16]; }
 
@@ -5071,7 +5107,7 @@ function yieldForestPoints(size) {
         if (typeof v !== 'number') continue;
         const forest = entry && entry.values.get(farmKey(f));
         if (forest === undefined || forest === null) { skipped++; continue; }
-        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: farmName(f), id: farmId(f), feature: f, features: [f] });
+        points.push({ forest, ndvi: v, value: tonnesPerHa(v), name: f.get('FARM_NAME'), id: f.get('FIELD_ID'), feature: f, features: [f] });
     }
     Object.assign(ycState, {
         points, skipped, cells: entry ? new Set(points.map((p) => entry.cellOfFarm.get(farmKey(p.feature)))).size : 0,
@@ -5380,7 +5416,7 @@ async function openYieldChart() {
     await ensureCubes();
     ycDialog.hidden = false;
     ycDialog.classList.add('loading'); // just the progress text until the data is ready
-    ycState.mode = DEMO ? 'optimum' : 'yield'; // the demo opens the tool on its Optimum tab
+    ycState.mode = 'optimum'; // the tool opens on its Optimum tab
     fillYieldChartCrops();
     const run = ++ycState.run;
     ycState.points = []; ycState.cells = 0; ycState.skipped = 0; ycState.failedAreas = 0; ycState.lastError = '';
@@ -5575,7 +5611,7 @@ map.on('pointermove', (event) => {
     map.getTargetElement().style.cursor = feature ? 'pointer' : '';
     if (!feature) { farmTip.hidden = true; return; }
     const crop = feature.get('CROP');
-    farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(farmName(feature) || 'Farm'))}</div>`
+    farmTip.innerHTML = `<div class="tip-name">${escapeHtml(String(feature.get('FARM_NAME') || 'Farm'))}</div>`
         + (crop ? `<div class="tip-sub">${escapeHtml(String(crop))}</div>` : '')
         + '<div class="hint">Click to open</div>';
     farmTip.style.left = `${event.originalEvent.clientX + 14}px`;
@@ -6197,7 +6233,7 @@ function renderDataTable() {
     if (!tableState.hidden) tableState.hidden = new Set(cols.filter((c) => TABLE_SENSITIVE.test(c.name)).map((c) => c.name));
     const shown = cols.filter((c) => !tableState.hidden.has(c.name));
     const q = tableState.search.trim().toLowerCase();
-    let rows = feats.map((f) => ({ f, p: DEMO ? { ...f.getProperties(), FARM_NAME: farmName(f), FIELD_ID: farmId(f) } : f.getProperties() }));
+    let rows = feats.map((f) => ({ f, p: f.getProperties() }));
     if (q) rows = rows.filter(({ p }) => shown.some((c) => String(p[c.name] ?? '').toLowerCase().includes(q)));
     if (tableState.sort) {
         // Default rule for every column: values that are numbers (or numbers stored as text) sort by number, anything else sorts as text; blanks go last.
@@ -6337,10 +6373,10 @@ async function agentJump(id) {
 window.agentJump = agentJump;
 { const step = new URLSearchParams(window.location.search).get('step'); if (step) agentJump(step); }
 
-// ---- Demo mode (?demo=1) -------------------------------------------------------------------------------------------------------
+// ---- Opening screen -------------------------------------------------------------------------------------------------------------
 // Opens on a lookalike of the Restor site (the network of sites in yellow, one "Restor Intelligence" button). While that screen
 // is up the tool finds the farms and loads the satellite data, so the button opens the agent on its first message with nothing left
-// to wait for (the early steps are then clicked through by hand). Without the flag nothing here runs.
+// to wait for (the early steps are then clicked through by hand). 
 let demoSavedView = null, demoHiddenLayers = [];
 function demoShowLanding() {
     const box = document.getElementById('demo-landing');
@@ -6390,7 +6426,7 @@ async function demoInit() {
     try { await ensureCubes(); } catch (e) { console.warn('Demo: satellite data not preloaded', e); }
     demoShowLanding();
 }
-if (DEMO) demoInit();
+demoInit();
 if (IS_LOCAL_DEV) window.__demo = { show: demoShowLanding, start: demoStart };
 if (IS_LOCAL_DEV) {
     // Test hook (localhost only): pretend a few sites are loaded so the conversation can be tried without signing in.
